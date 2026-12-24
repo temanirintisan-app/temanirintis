@@ -152,6 +152,9 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 .sw input:checked+span{background:var(--p)}
 .sw input:checked+span:before{transform:translateX(20px)}
 .loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);z-index:70;flex-direction:column;gap:10px;color:var(--mut)}
+.ovl{position:fixed;inset:0;background:rgba(20,12,10,.42);display:none;align-items:center;justify-content:center;z-index:65;-webkit-backdrop-filter:blur(1.5px);backdrop-filter:blur(1.5px)}
+.ovl.on{display:flex}
+.ovlb{background:#fff;border-radius:18px;padding:22px 26px;display:flex;flex-direction:column;align-items:center;gap:12px;min-width:170px;max-width:80vw;text-align:center;font-weight:600;color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.18)}
 .spin{width:34px;height:34px;border-radius:50%;border:4px solid var(--pl);border-top-color:var(--p);animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (max-width:1100px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.pos{grid-template-columns:minmax(0,1fr)}.cart{position:static;max-height:none}}
@@ -316,8 +319,34 @@ if (Q.t) store('ka_toko', String(Q.t).toLowerCase());
 var TOKO = MODE === 'demo' ? 'demo' : (store('ka_toko') || '');
 var TOKEN = store('ka_token') || '';
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+/* Layar redup + loading berputar selama menunggu server (hanya untuk aksi yang ditunggu orang, bukan kirim otomatis di belakang) */
+var BG_CALL = 0, LOAD = { n: 0, t: null, t2: null };
+function callBg(action, payload) { BG_CALL++; try { return call(action, payload); } finally { BG_CALL--; } }
+function loadEl() {
+  var o = document.getElementById('ovl'); if (o) return o;
+  o = document.createElement('div'); o.id = 'ovl'; o.className = 'ovl';
+  o.innerHTML = '<div class="ovlb"><div class="spin"></div><div id="ovlT">Memproses\u2026</div><button type="button" class="lnk" id="ovlX" style="display:none">Sembunyikan</button></div>';
+  document.body.appendChild(o);
+  o.querySelector('#ovlX').onclick = function () { o.classList.remove('on'); };
+  return o;
+}
+function loadOn() {
+  LOAD.n++; if (LOAD.n > 1) return;
+  clearTimeout(LOAD.t); clearTimeout(LOAD.t2);
+  LOAD.t = setTimeout(function () {
+    var L = document.getElementById('loading'); if (L && L.style.display !== 'none' && getComputedStyle(L).display !== 'none') return;
+    var o = loadEl(); o.querySelector('#ovlT').textContent = 'Memproses\u2026'; o.querySelector('#ovlX').style.display = 'none'; o.classList.add('on');
+  }, 250);
+  LOAD.t2 = setTimeout(function () { var o = loadEl(); o.querySelector('#ovlT').textContent = 'Sinyal lambat, masih menunggu server\u2026'; o.querySelector('#ovlX').style.display = ''; }, 10000);
+}
+function loadOff() {
+  LOAD.n = Math.max(0, LOAD.n - 1); if (LOAD.n) return;
+  clearTimeout(LOAD.t); clearTimeout(LOAD.t2);
+  var o = document.getElementById('ovl'); if (o) o.classList.remove('on');
+}
 function call(action, payload, _try) {
-  _try = _try || 0;
+  if (!_try && !BG_CALL) { loadOn(); var pr = call(action, payload, -1); pr.then(loadOff, loadOff); return pr; }
+  _try = _try > 0 ? _try : 0;
   if (MODE === 'demo') return new Promise(function (res, rej) { setTimeout(function () { try { res(JSON.parse(JSON.stringify(MOCK.api(action, payload || {}, TOKEN)))); } catch (e) { rej(e); } }, 0); });
   return fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, payload: payload || {}, token: TOKEN, toko: TOKO }) })
     .then(function (r) { NET.down = false; return r.json(); }, function () { NET.down = true; setTimeout(updNet, 0); throw new Error('SINYAL: Koneksi terputus. Data BELUM tersimpan, periksa internet lalu coba lagi.'); })
@@ -365,7 +394,7 @@ function sinkron(diam) {
   var satu = function (i) {
     if (i >= a.length) return Promise.resolve();
     var x = a[i];
-    return call(x.act, x.p).then(function () { n++; simpanAntreList(antre().filter(function (y) { return !(y.act === x.act && y.t === x.t && (y.p.id || '') === (x.p.id || '')); })); return satu(i + 1); }, function (e) {
+    return callBg(x.act, x.p).then(function () { n++; simpanAntreList(antre().filter(function (y) { return !(y.act === x.act && y.t === x.t && (y.p.id || '') === (x.p.id || '')); })); return satu(i + 1); }, function (e) {
       if (/^SINYAL|Sesi habis|SESSION/.test(e.message)) throw e;
       var all = antre(); all.forEach(function (y) { if (y.act === x.act && y.t === x.t) y.err = e.message; }); simpanAntreList(all); return satu(i + 1);
     });
@@ -880,7 +909,7 @@ function boot() {
     showLogin();
   }).catch(function (e) {
     if (MODE === 'live' && /^SINYAL/.test(e.message) && TOKEN && muatCache()) { showApp(); return toast('Offline: memakai data terakhir. Transaksi tetap bisa dicatat.'); }
-    if (MODE === 'live' && /tidak ditemukan/i.test(e.message)) { store('ka_toko', null); TOKO = ''; return showLanding(e.message); }
+    if (MODE === 'live' && /tidak ditemukan|tidak berlaku/i.test(e.message)) { store('ka_toko', null); store('ka_token', null); TOKEN = ''; TOKO = ''; return showLanding(e.message); }
     hideLoad(); $('login').style.display = 'flex';
     $('login').innerHTML = '<div class="lg"><h2>Belum bisa terhubung</h2><p class="muted">' + esc(e.message) + '</p><button class="btn paybtn" onclick="location.reload()">Coba lagi</button>' + (MODE === 'live' ? '<button class="lnk" id="gT">Ganti usaha</button>' : '') + '</div>';
     if ($('gT')) $('gT').onclick = gantiUsaha;
@@ -910,7 +939,7 @@ function showDaftar() {
     '<div class="fg" style="margin-top:10px"><div><label class="f">Nama pemilik</label><input class="in" id="dO"></div><div><label class="f">Email pemilik</label><input class="in" id="dE" type="email" autocomplete="username"></div></div>' +
     '<div style="height:10px"></div><label class="f">Buat kata sandi (min. 6 karakter)</label><input class="in" id="dP" type="password" autocomplete="new-password"></div>' +
     '<button class="btn paybtn" id="dG">Daftarkan</button><p class="muted" id="dM" style="min-height:20px;margin:10px 0 0"></p><button class="lnk" id="dB">\u2190 Kembali</button></div>';
-  call('ping').then(function (r) { $('sE').textContent = r.email; }).catch(function () { $('sE').textContent = '(gagal memuat, cek internet)'; });
+  callBg('ping').then(function (r) { $('sE').textContent = r.email; }).catch(function () { $('sE').textContent = '(gagal memuat, cek internet)'; });
   $('cpE').onclick = function () { var t = $('sE').textContent; try { navigator.clipboard.writeText(t); toast('Email disalin'); } catch (e) { toast(t); } };
   $('dB').onclick = function () { showLanding(); };
   var zonaPilih = '';
