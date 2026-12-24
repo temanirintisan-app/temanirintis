@@ -203,6 +203,10 @@ input,select,textarea{font-size:16px}
 .pwwrap>input{width:100%;padding-right:46px}
 .mata{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:36px;height:36px;border:0;background:none;color:var(--muted,#8a817c);cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:8px;padding:0}
 .mata:hover{color:var(--ink,#222);background:rgba(0,0,0,.05)}
+.fckat{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.fck{display:flex;align-items:center;gap:8px}
+.fck>span:first-child{flex:1;font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fck .in{width:84px;flex:none}
 .zps{display:grid;gap:6px}
 .zp{display:flex;align-items:center;gap:8px;text-align:left;border:1.5px solid var(--line,#e5e0dc);background:#fff;border-radius:12px;padding:10px 12px;font:inherit;font-size:14px;cursor:pointer}
 .zp b{min-width:44px}
@@ -713,6 +717,13 @@ function bahanList() { return (S.Bahan || []).filter(function (b) { return !isT(
 function bahanById(id) { return (S.Bahan || []).filter(function (b) { return b.id === id; })[0]; }
 function menuList(all) { return (S.Menu || []).filter(function (m) { return !isT(m.dihapus) && (all || isT(m.aktif)); }).sort(function (a, b) { return num(a.urut) - num(b.urut); }); }
 function menuById(id) { return (S.Menu || []).filter(function (m) { return m.id === id; })[0]; }
+/* Batas modal bahan: angka umum di Pengaturan, bisa berbeda per kategori menu (mis. Kopi 28%, Makanan 38%) */
+function fcUmum() { return num(S.settings && S.settings.food_cost) || 35; }
+function fcKat() { var o = J(S.settings && S.settings.food_cost_kat, {}) || {}; return typeof o === 'object' ? o : {}; }
+function fcTarget(kat) { var v = num(fcKat()[String(kat || '').trim()]); return v > 0 && v < 100 ? v : fcUmum(); }
+function fcMenu(m) { var v = num(m && m.batas); return v > 0 && v < 100 ? v : fcTarget(m && m.kategori); }
+function fcTargetRata() { var ms = menuList(), tot = 0, w = 0; ms.forEach(function (m) { var h = num(m.harga); if (h > 0) { tot += fcMenu(m) * h; w += h; } }); return w ? Math.round(tot / w * 10) / 10 : fcUmum(); }
+function kategoriMenu() { return menuList(true).map(function (m) { return String(m.kategori || '').trim(); }).concat(Object.keys(fcKat())).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).sort(); }
 function menuHpp(m) { var r = J(m.resep, {}), h = 0; Object.keys(r).forEach(function (k) { var b = bahanById(k); if (b) h += num(r[k]) * num(b.harga); }); return h; }
 function hargaFor(m, jenis) { if (isOjol(jenis)) return num(m.harga_ojol) || Math.round(num(m.harga) * (1 + num(S.settings.markup_ojol) / 100) / 500) * 500; return num(m.harga); }
 function isOjol(j) { return /food|ojol|shopee|grab|gojek/i.test(String(j || '')); }
@@ -831,10 +842,10 @@ function insights() {
     var ch = sp.omzet ? (s.omzet - sp.omzet) / sp.omzet * 100 : 0;
     if (sp.omzet && ch <= -10) add('bad', 'Arus kas', 'Omzet turun ' + fp(Math.abs(ch)) + '% dibanding periode yang sama bulan lalu', rp(s.omzet) + ' vs ' + rp(sp.omzet) + ' (tanggal 1-' + dPass + ').', 'Jalankan promo bertenggat minggu ini.');
     else if (sp.omzet && ch >= 10) add('ok', 'Arus kas', 'Omzet naik ' + fp(ch) + '% dibanding bulan lalu', rp(s.omzet) + ' vs ' + rp(sp.omzet) + ' di periode yang sama.', 'Pertahankan cara promosi yang sedang jalan.');
-    var fc = pct(s.hpp, s.omzet), fct = num(S.settings.food_cost) || 35;
+    var fc = pct(s.hpp, s.omzet), fct = fcTargetRata();
     if (fc > fct + 5) {
-      var worst = menuList().map(function (m) { return { m: m, fc: pct(menuHpp(m), num(m.harga)) }; }).sort(function (a, b) { return b.fc - a.fc; })[0];
-      add('bad', 'Arus kas', 'Modal bahan terlalu besar: ' + fp(fc) + '% dari penjualan (target ' + fct + '%)', 'Setiap Rp100rb penjualan, Rp' + fmtNum(fc * 1000) + ' habis untuk bahan.', worst ? 'Mulai dari ' + worst.m.nama + ' (HPP ' + fp(worst.fc) + '%): naikkan harga ke ' + rp(Math.ceil(menuHpp(worst.m) / (fct / 100) / 500) * 500) + ' atau kecilkan porsi.' : 'Cek resep dan harga bahan.');
+      var worst = menuList().map(function (m) { return { m: m, fc: pct(menuHpp(m), num(m.harga)), t: fcMenu(m) }; }).sort(function (a, b) { return (b.fc - b.t) - (a.fc - a.t); })[0];
+      add('bad', 'Arus kas', 'Modal bahan terlalu besar: ' + fp(fc) + '% dari penjualan (target ' + fct + '%)', 'Setiap Rp100rb penjualan, Rp' + fmtNum(fc * 1000) + ' habis untuk bahan.', worst ? 'Mulai dari ' + worst.m.nama + ' (HPP ' + fp(worst.fc) + '%, batas ' + worst.t + '%): naikkan harga ke ' + rp(Math.ceil(menuHpp(worst.m) / (worst.t / 100) / 500) * 500) + ' atau kecilkan porsi.' : 'Cek resep dan harga bahan.');
     } else add('ok', 'Arus kas', 'Modal bahan sehat: ' + fp(fc) + '% dari penjualan', 'Masih di bawah target ' + fct + '%.', 'Pantau harga bahan setiap belanja.');
     var opr = pct(s.opex + s.mkt, s.omzet);
     if (opr > 45) add('warn', 'Arus kas', 'Biaya operasional + marketing makan ' + fp(opr) + '% omzet', 'Operasional ' + rp(s.opex) + ', marketing ' + rp(s.mkt) + '.', 'Kurangi biaya terbesar: ' + topKat(s.byKat) + ', atau dorong omzet harian.');
@@ -1389,30 +1400,30 @@ function pasangCari(inputId, rowSel, emptyId, extra) {
 }
 /* ================= MENU & HPP ================= */
 VIEWS.menu = function () {
-  var fct = num(S.settings.food_cost) || 35;
-  var rows = menuList(true).map(function (m) { var h = menuHpp(m), fc = pct(h, num(m.harga)), st = fc > fct + 5 ? 'bad' : fc > fct ? 'warn' : 'ok'; return '<tr class="mr" data-q="' + esc((m.nama + ' ' + (m.kategori || '')).toLowerCase()) + '" style="' + (isT(m.aktif) ? '' : 'opacity:.5') + '"><td><b>' + esc(m.nama) + '</b><br><small class="muted">' + esc(m.kategori || '') + (isT(m.aktif) ? '' : ' \u00b7 nonaktif') + '</small></td><td class="r">' + rp(m.harga) + '</td><td class="r">' + rp(hargaFor(m, 'GoFood')) + '</td><td class="r">' + rp(h) + '</td><td class="r"><span class="pill ' + st + '">' + fp(fc) + '%</span></td><td class="r">' + rp(num(m.harga) - h) + '</td><td class="r">' + rp(Math.ceil(h / (fct / 100) / 500) * 500) + '</td><td class="r"><button class="btn g s" data-em="' + m.id + '">Ubah</button></td></tr>'; }).join('');
-  return head('Menu & HPP', 'Modal bahan (HPP) dihitung otomatis dari resep \u00d7 harga bahan terbaru. Batas sehat: ' + fct + '% dari harga jual.', '<button class="btn" data-em="">+ Menu</button>') +
-    '<div class="card">' + cariBox('qM', 'Cari menu...') + '<div class="tw"><table><tr><th>Menu</th><th class="r">Harga</th><th class="r">Harga ojol</th><th class="r">Modal bahan</th><th class="r">% dari harga</th><th class="r">Untung/porsi</th><th class="r">Harga ideal</th><th></th></tr>' + (rows || '<tr><td colspan="8" class="empty">Belum ada menu</td></tr>') + '</table></div><p class="muted" style="margin:12px 0 0">Harga ideal = modal bahan \u00f7 ' + fct + '%. Angka merah artinya modal bahan terlalu besar dibanding harga jual.</p></div>';
+  var fct = fcUmum(), adaKat = Object.keys(fcKat()).length > 0;
+  var rows = menuList(true).map(function (m) { var fct = fcMenu(m), h = menuHpp(m), fc = pct(h, num(m.harga)), st = fc > fct + 5 ? 'bad' : fc > fct ? 'warn' : 'ok'; return '<tr class="mr" data-q="' + esc((m.nama + ' ' + (m.kategori || '')).toLowerCase()) + '" style="' + (isT(m.aktif) ? '' : 'opacity:.5') + '"><td><b>' + esc(m.nama) + '</b><br><small class="muted">' + esc(m.kategori || '') + (isT(m.aktif) ? '' : ' \u00b7 nonaktif') + '</small></td><td class="r">' + rp(m.harga) + '</td><td class="r">' + rp(hargaFor(m, 'GoFood')) + '</td><td class="r">' + rp(h) + '</td><td class="r"><span class="pill ' + st + '">' + fp(fc) + '%</span><br><small class="muted">batas ' + fct + '%' + (num(m.batas) > 0 ? ' (khusus)' : '') + '</small></td><td class="r">' + rp(num(m.harga) - h) + '</td><td class="r">' + rp(Math.ceil(h / (fct / 100) / 500) * 500) + '</td><td class="r"><button class="btn g s" data-em="' + m.id + '">Ubah</button></td></tr>'; }).join('');
+  return head('Menu & HPP', 'Modal bahan (HPP) dihitung otomatis dari resep \u00d7 harga bahan terbaru. Batas sehat: ' + (adaKat ? 'sesuai kategori, umum ' + fct + '%' : fct + '% dari harga jual') + '.', '<button class="btn" data-em="">+ Menu</button>') +
+    '<div class="card">' + cariBox('qM', 'Cari menu...') + '<div class="tw"><table><tr><th>Menu</th><th class="r">Harga</th><th class="r">Harga ojol</th><th class="r">Modal bahan</th><th class="r">% dari harga</th><th class="r">Untung/porsi</th><th class="r">Harga ideal</th><th></th></tr>' + (rows || '<tr><td colspan="8" class="empty">Belum ada menu</td></tr>') + '</table></div><p class="muted" style="margin:12px 0 0">Harga ideal = modal bahan \u00f7 batas modal bahannya (khusus menu, kalau diisi; kalau tidak, ikut kategori). Batas per kategori diatur di Pengaturan \u2192 Kasir. Angka merah artinya modal bahan terlalu besar dibanding harga jual.</p></div>';
 };
 AFTER.menu = function () { pasangCari('qM', '.mr'); [].forEach.call(document.querySelectorAll('[data-em]'), function (b) { b.onclick = function () { editMenu(b.dataset.em); }; }); };
 function editMenu(id) {
   var m = id ? menuById(id) : { id: uid('m'), nama: '', kategori: '', harga: 0, harga_ojol: 0, resep: '{}', aktif: 'TRUE', urut: (S.Menu || []).length + 1, dihapus: 'FALSE' };
-  var res = J(m.resep, {}), bl = bahanList(), fct = num(S.settings.food_cost) || 35;
+  var res = J(m.resep, {}), bl = bahanList(), fct = fcMenu(m);
   function line(bid, q) { return '<div class="row rs" style="margin-bottom:8px"><select class="in rb" style="flex:2"><option value="">Pilih bahan</option>' + bl.map(function (b) { return '<option value="' + b.id + '"' + (b.id === bid ? ' selected' : '') + '>' + esc(b.nama) + ' (' + esc(b.satuan) + ')</option>'; }).join('') + '</select><input class="in rq" type="number" step="any" min="0" placeholder="Jumlah" value="' + (q || '') + '" style="flex:1"><button class="btn g s rx">\u2715</button></div>'; }
-  modal(id ? 'Ubah menu' : 'Menu baru', '<div class="fg"><div class="full"><label class="f">Nama menu</label><input class="in" id="mN" value="' + esc(m.nama) + '"></div><div><label class="f">Kategori</label><input class="in" id="mK" value="' + esc(m.kategori) + '" list="kl"><datalist id="kl">' + menuList(true).map(function (x) { return x.kategori; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist></div><div><label class="f">Status</label><select class="in" id="mA"><option value="TRUE">Aktif dijual</option><option value="FALSE"' + (isT(m.aktif) ? '' : ' selected') + '>Nonaktif</option></select></div><div><label class="f">Harga jual</label><input class="in" id="mH" data-money inputmode="numeric" value="' + fmtNum(m.harga) + '"></div><div><label class="f">Harga ojol (kosong = +' + (S.settings.markup_ojol || 0) + '%)</label><input class="in" id="mO" data-money inputmode="numeric" value="' + (num(m.harga_ojol) ? fmtNum(m.harga_ojol) : '') + '"></div></div>' +
+  modal(id ? 'Ubah menu' : 'Menu baru', '<div class="fg"><div class="full"><label class="f">Nama menu</label><input class="in" id="mN" value="' + esc(m.nama) + '"></div><div><label class="f">Kategori</label><input class="in" id="mK" value="' + esc(m.kategori) + '" list="kl"><datalist id="kl">' + kategoriMenu().map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist></div><div><label class="f">Batas modal bahan khusus menu ini (%)</label><input class="in" id="mB" type="number" min="1" max="99" step="any" value="' + (num(m.batas) > 0 ? esc(m.batas) : '') + '" placeholder="Ikut kategori"></div><div><label class="f">Status</label><select class="in" id="mA"><option value="TRUE">Aktif dijual</option><option value="FALSE"' + (isT(m.aktif) ? '' : ' selected') + '>Nonaktif</option></select></div><div><label class="f">Harga jual</label><input class="in" id="mH" data-money inputmode="numeric" value="' + fmtNum(m.harga) + '"></div><div><label class="f">Harga ojol (kosong = +' + (S.settings.markup_ojol || 0) + '%)</label><input class="in" id="mO" data-money inputmode="numeric" value="' + (num(m.harga_ojol) ? fmtNum(m.harga_ojol) : '') + '"></div></div>' +
     '<hr><h3 style="margin:0 0 10px;font-size:15px">Resep per 1 porsi</h3><div id="rsL">' + (Object.keys(res).length ? Object.keys(res).map(function (k) { return line(k, res[k]); }).join('') : line('', '')) + '</div><button class="btn g s" id="rsA">+ Bahan</button>' +
-    '<div class="card" style="background:var(--bg);margin-top:12px"><div class="tot"><span>Modal bahan per porsi (HPP)</span><b id="hppV">-</b></div><div class="tot"><span>% dari harga jual</span><b id="fcV">-</b></div><div class="tot"><span>Harga ideal (modal bahan ' + fct + '%)</span><b id="idV">-</b></div></div>' +
+    '<div class="card" style="background:var(--bg);margin-top:12px"><div class="tot"><span>Modal bahan per porsi (HPP)</span><b id="hppV">-</b></div><div class="tot"><span>% dari harga jual</span><b id="fcV">-</b></div><div class="tot"><span id="idL">Harga ideal (modal bahan ' + fct + '%)</span><b id="idV">-</b></div></div>' +
     '<div class="acts" style="justify-content:space-between;margin-top:14px">' + (id ? '<button class="btn d" id="mDel">Hapus menu</button>' : '<span></span>') + '<button class="btn" id="mSv">Simpan menu</button></div>', true);
   wireCommon(); moneyInput($('mH')); moneyInput($('mO'));
   function collect() { var r = {}; [].forEach.call(document.querySelectorAll('.rs'), function (x) { var b = x.querySelector('.rb').value, q = num(x.querySelector('.rq').value); if (b && q > 0) r[b] = (r[b] || 0) + q; }); return r; }
-  function calc() { var h = menuHpp({ resep: collect() }), hg = num($('mH').value); $('hppV').textContent = rp(h); $('fcV').textContent = hg ? fp(pct(h, hg)) + '%' : '-'; $('idV').textContent = rp(Math.ceil(h / (fct / 100) / 500) * 500); }
+  function calc() { fct = num($('mB').value) > 0 && num($('mB').value) < 100 ? num($('mB').value) : fcTarget($('mK').value); $('mB').placeholder = 'Ikut kategori (' + fcTarget($('mK').value) + '%)'; $('idL').textContent = 'Harga ideal (modal bahan ' + fct + '%)'; var h = menuHpp({ resep: collect() }), hg = num($('mH').value); $('hppV').textContent = rp(h); $('fcV').textContent = hg ? fp(pct(h, hg)) + '%' : '-'; $('idV').textContent = rp(Math.ceil(h / (fct / 100) / 500) * 500); }
   function wire() { [].forEach.call(document.querySelectorAll('.rx'), function (b) { b.onclick = function () { b.parentNode.remove(); calc(); }; }); [].forEach.call(document.querySelectorAll('.rb,.rq'), function (x) { x.oninput = calc; x.onchange = calc; }); }
   $('rsA').onclick = function () { $('rsL').insertAdjacentHTML('beforeend', line('', '')); wire(); };
-  $('mH').addEventListener('input', calc); wire(); calc();
+  $('mH').addEventListener('input', calc); $('mK').addEventListener('input', calc); $('mB').addEventListener('input', calc); wire(); calc();
   $('mSv').onclick = function () {
     if (!$('mN').value.trim()) return toast('Isi nama menu.');
     if (!num($('mH').value)) return toast('Isi harga jual.');
-    var row = Object.assign({}, m, { nama: $('mN').value.trim(), kategori: $('mK').value.trim(), harga: num($('mH').value), harga_ojol: num($('mO').value) || '', resep: JSON.stringify(collect()), aktif: $('mA').value });
+    var row = Object.assign({}, m, { nama: $('mN').value.trim(), kategori: $('mK').value.trim(), batas: num($('mB').value) > 0 && num($('mB').value) < 100 ? num($('mB').value) : '', harga: num($('mH').value), harga_ojol: num($('mO').value) || '', resep: JSON.stringify(collect()), aktif: $('mA').value });
     save('upsert', { table: 'Menu', row: row }, this, 'Menu disimpan').then(closeModal);
   };
   if ($('mDel')) $('mDel').onclick = function () { confirmBox('Hapus menu?', 'Menu tidak tampil lagi di kasir. Riwayat penjualannya tetap tersimpan.', 'Hapus', function () { save('upsert', { table: 'Menu', row: Object.assign({}, m, { dihapus: 'TRUE' }) }, null, 'Menu dihapus'); }, true); };
@@ -1603,7 +1614,14 @@ VIEWS.marketing = function () {
 };
 AFTER.marketing = function () {
   wireCommon();
-  $('aAdd').onclick = function () { editAkt(''); };
+  // Usaha baru belum punya kanal: siapkan kanal bawaan sekali, otomatis
+  if (!(S.Kanal || []).length && (S.me.owner || can('marketing')) && !V._kanalSiap) {
+    V._kanalSiap = true;
+    call('upsertMany', { table: 'Kanal', rows: [['Endorse KOL', 40], ['Iklan Online', 30], ['CRM / Broadcast WA', 15], ['Komunitas', 10], ['Iklan Offline', 5]].map(function (x, i) { return { id: 'k' + (i + 1), nama: x[0], porsi: x[1], urut: i + 1 }; }) })
+      .then(function () { return refresh(); }).then(function () { render(); toast('Kanal marketing bawaan sudah disiapkan. Ubah di tab Target & kanal.'); })
+      .catch(function (e) { V._kanalSiap = false; toast(e.message); });
+  }
+  $('aAdd').onclick = function () { if (!(S.Kanal || []).length) { toast('Siapkan kanal dulu di tab Target & kanal.'); V.tab.mk = 'set'; return render(); } editAkt(''); };
   if ($('setT')) $('setT').onclick = function (e) { e.preventDefault(); V.tab.mk = 'set'; render(); };
   [].forEach.call(document.querySelectorAll('[data-ea]'), function (b) { b.onclick = function () { editAkt(b.dataset.ea); }; });
   [].forEach.call(document.querySelectorAll('[data-ek]'), function (b) { b.onclick = function () { editKode(b.dataset.ek); }; });
@@ -1623,7 +1641,7 @@ AFTER.marketing = function () {
 };
 function kanalOpts(sel) { return (S.Kanal || []).map(function (k) { return '<option value="' + k.id + '"' + (k.id === sel ? ' selected' : '') + '>' + esc(k.nama) + '</option>'; }).join(''); }
 function editAkt(id) {
-  var a = id ? (S.Aktivitas || []).filter(function (x) { return x.id === id; })[0] : { id: uid('a'), tanggal: today(), kanal: (S.Kanal || [{}])[0].id, nama: '', platform: '', biaya: 0, kode: '', link: '', views: 0, klik: 0, catatan: '', batal: 'FALSE' };
+  var a = id ? (S.Aktivitas || []).filter(function (x) { return x.id === id; })[0] : { id: uid('a'), tanggal: today(), kanal: ((S.Kanal || [])[0] || {}).id || '', nama: '', platform: '', biaya: 0, kode: '', link: '', views: 0, klik: 0, catatan: '', batal: 'FALSE' };
   modal(id ? 'Ubah aktivitas' : 'Aktivitas marketing baru', '<div class="fg"><div><label class="f">Tanggal</label><input class="in" type="date" id="aT" value="' + esc(a.tanggal) + '"></div><div><label class="f">Kanal</label><select class="in" id="aK">' + kanalOpts(a.kanal) + '</select></div><div class="full"><label class="f">Nama KOL / kampanye / kegiatan</label><input class="in" id="aN" value="' + esc(a.nama) + '" placeholder="mis. @kulinerpalu, Iklan IG Paket Hemat"></div><div><label class="f">Platform</label><input class="in" id="aP" value="' + esc(a.platform) + '" placeholder="Instagram, TikTok, WhatsApp, Offline"></div><div><label class="f">Biaya (Rp)</label><input class="in" id="aB" data-money value="' + (num(a.biaya) ? fmtNum(a.biaya) : '') + '"></div><div><label class="f">Kode promo unik</label><input class="in" id="aC" value="' + esc(a.kode) + '" placeholder="mis. KULINERPALU" style="text-transform:uppercase"></div><div><label class="f">Link konten</label><input class="in" id="aL" value="' + esc(a.link) + '"></div><div><label class="f">Views / reach</label><input class="in" id="aV" data-money value="' + (num(a.views) ? fmtNum(a.views) : '') + '"></div><div><label class="f">Klik WA / chat</label><input class="in" id="aKl" data-money value="' + (num(a.klik) ? fmtNum(a.klik) : '') + '"></div><div class="full"><label class="f">Catatan</label><input class="in" id="aCt" value="' + esc(a.catatan) + '"></div></div><p class="muted">Biaya otomatis masuk ke arus kas sebagai pengeluaran Marketing. Jumlah pembeli dihitung otomatis dari transaksi kasir yang memakai kode ini.</p><div class="acts" style="justify-content:space-between">' + (id ? '<button class="btn d" id="aDel">Batalkan aktivitas</button>' : '<span></span>') + '<button class="btn" id="aSv">Simpan</button></div>', true);
   wireCommon();
   $('aSv').onclick = function () {
@@ -1641,7 +1659,7 @@ function editAkt(id) {
   if ($('aDel')) $('aDel').onclick = function () { voidDialog('Aktivitas', a.id, 'Batalkan aktivitas ini? Biayanya tidak dihitung lagi.'); };
 }
 function editKode(kd) {
-  var k = kd ? kodeMap()[kd] : { kode: '', kanal: (S.Kanal || [{}])[0].id, ket: '', aktif: 'TRUE' };
+  var k = kd ? kodeMap()[kd] : { kode: '', kanal: ((S.Kanal || [])[0] || {}).id || '', ket: '', aktif: 'TRUE' };
   modal(kd ? 'Ubah kode promo' : 'Kode promo baru', '<div class="fg"><div><label class="f">Kode</label><input class="in" id="kC" value="' + esc(k.kode) + '"' + (kd ? ' disabled' : '') + ' style="text-transform:uppercase"></div><div><label class="f">Kanal</label><select class="in" id="kN">' + kanalOpts(k.kanal) + '</select></div><div class="full"><label class="f">Keterangan (tampil di kasir)</label><input class="in" id="kKt" value="' + esc(k.ket) + '"></div><div><label class="f">Status</label><select class="in" id="kA"><option value="TRUE">Aktif</option><option value="FALSE"' + (isT(k.aktif) ? '' : ' selected') + '>Nonaktif</option></select></div></div><div class="acts" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="kSv2">Simpan</button></div>');
   $('kSv2').onclick = function () { var c = (kd || $('kC').value).trim().toUpperCase().replace(/\s+/g, ''); if (!c) return toast('Isi kodenya.'); save('upsert', { table: 'KodePromo', row: { kode: c, kanal: $('kN').value, ket: $('kKt').value, aktif: $('kA').value } }, this, 'Kode disimpan').then(closeModal); };
 }
@@ -1729,7 +1747,7 @@ VIEWS.pengaturan = function () {
   return head('Pengaturan', 'Identitas usaha, tampilan, kasir, dan modul.', '<button class="btn" id="setSv">Simpan semua</button>') +
     '<div class="grid g2"><div class="card"><h3>Identitas usaha</h3><div class="row" style="gap:16px;margin-bottom:14px"><img id="lgPrev" src="' + (s.logo || '') + '" style="width:84px;height:84px;object-fit:contain;border-radius:18px;background:var(--bg)"><div><label class="btn g s" style="cursor:pointer">Unggah logo<input type="file" id="lgF" accept="image/*" style="display:none"></label><p class="muted" style="margin:6px 0 0;font-size:12px">PNG/JPG. Warna aplikasi otomatis mengikuti logo.</p></div></div><div class="fg">' + F('sN', 'Nama usaha', s.nama_usaha, 'Bakso Bakar Mang Ujang', true) + F('sT', 'Tagline', s.tagline, '') + F('sW', 'No. WhatsApp', s.wa, '08xx') + F('sA', 'Alamat', s.alamat, '', true) + F('sI', 'Instagram', s.ig, '@usahamu') + F('sPre', 'Awalan nomor nota', s.prefix_nota, 'TRX') + '</div></div>' +
     '<div class="card"><h3>Warna aplikasi</h3><p class="muted" style="margin-top:0">Diambil otomatis dari logo. Klik warna lain kalau mau mengganti.</p><div class="row" id="swL" style="flex-wrap:wrap;margin-bottom:12px"></div><div class="row"><input type="color" id="sCol" value="' + (s.warna || '#E2582B') + '" style="width:52px;height:40px;border:0;background:none"><span class="muted">atau pilih warna sendiri</span></div><hr><h3>Struk</h3><div class="fg">' + F('sFt', 'Ucapan di bawah struk', s.footer, 'Terima kasih') + F('sQr', 'Link QR di struk (opsional)', s.qr_link, 'https://instagram.com/...') + F('sQt', 'Teks di atas QR', s.qr_teks, 'Scan untuk kritik & saran', true) + '</div><div class="tg"><span>Cetak struk otomatis setelah bayar</span><label class="sw"><input type="checkbox" id="sAc"' + (isT(s.auto_cetak) ? ' checked' : '') + '><span></span></label></div><div class="tg"><span>Tampilkan logo di struk</span><label class="sw"><input type="checkbox" id="sSl"' + (isT(s.struk_logo || 'TRUE') ? ' checked' : '') + '><span></span></label></div></div>' +
-    '<div class="card"><h3>Kasir</h3><div class="fg">' + F('sPj', 'Pajak (%)', s.pajak, '0', 0, 'number') + F('sSv', 'Service charge (%)', s.service, '0', 0, 'number') + F('sMo', 'Kenaikan harga ojol (%)', s.markup_ojol, '20', 0, 'number') + F('sFc', 'Batas modal bahan (% harga jual)', s.food_cost, '35', 0, 'number') + '<div class="full"><label class="f">Jenis pesanan di kasir</label><div class="chipsed" id="jnE"></div></div><div class="full"><label class="f">Metode bayar</label><div class="chipsed" id="mtE"></div></div>' + '</div><div class="tg" style="margin-top:8px"><span><b>Kunci menu kalau bahannya habis</b><br><small class="muted">Kasir tidak bisa menjual menu yang bahannya habis menurut stok, kecuali dengan PIN izin pemilik. Nyalakan setelah angka stok sudah akurat.</small></span><label class="sw"><input type="checkbox" id="sKh"' + (String(s.kunci_habis) === 'TRUE' ? ' checked' : '') + '><span></span></label></div></div>' +
+    '<div class="card"><h3>Kasir</h3><div class="fg">' + F('sPj', 'Pajak (%)', s.pajak, '0', 0, 'number') + F('sSv', 'Service charge (%)', s.service, '0', 0, 'number') + F('sMo', 'Kenaikan harga ojol (%)', s.markup_ojol, '20', 0, 'number') + F('sFc', 'Batas modal bahan umum (% harga jual)', s.food_cost, '35', 0, 'number') + '<div class="full"><label class="f">Batas modal bahan per kategori menu</label><p class="muted" style="margin:0 0 8px;font-size:13px">Tambah kategori sendiri dan atur batasnya. Kosongkan angka kalau kategori itu ikut batas umum. Umumnya kopi/minuman 25\u201330%, makanan 30\u201340%. Untuk satu menu tertentu, atur di Menu & HPP \u2192 Ubah menu.</p><div id="fcE"></div></div>' + '<div class="full"><label class="f">Jenis pesanan di kasir</label><div class="chipsed" id="jnE"></div></div><div class="full"><label class="f">Metode bayar</label><div class="chipsed" id="mtE"></div></div>' + '</div><div class="tg" style="margin-top:8px"><span><b>Kunci menu kalau bahannya habis</b><br><small class="muted">Kasir tidak bisa menjual menu yang bahannya habis menurut stok, kecuali dengan PIN izin pemilik. Nyalakan setelah angka stok sudah akurat.</small></span><label class="sw"><input type="checkbox" id="sKh"' + (String(s.kunci_habis) === 'TRUE' ? ' checked' : '') + '><span></span></label></div></div>' +
     '<div class="card"><h3>Modul yang dipakai</h3><p class="muted" style="margin-top:0">Matikan menu yang belum dibutuhkan. Kasir & Riwayat selalu aktif.</p>' + [['stok', 'Stok bahan'], ['menu', 'Menu & HPP'], ['keuangan', 'Keuangan'], ['marketing', 'Marketing'], ['konten', 'Konten']].map(function (x) { return '<div class="tg"><span>' + x[1] + '</span><label class="sw"><input type="checkbox" class="mdl" value="' + x[0] + '"' + (md[x[0]] ? ' checked' : '') + '><span></span></label></div>'; }).join('') +
     '</div>' +
     '<div class="card"><h3>Pasang di HP karyawan</h3><p class="muted" style="margin-top:0">Kirim link ini ke HP karyawan (WhatsApp). Buka di Chrome \u2192 titik tiga \u2192 <b>Tambahkan ke layar utama</b>.</p><p class="muted" style="margin:0 0 10px">Zona waktu usaha: <b>' + (ZONA_NAMA[zonaKini()] || 'WITA') + '</b> (dipilih saat daftar; untuk mengubah, hubungi penjual aplikasi).</p><div class="kodeu" style="font-size:18px">Kode usaha: ' + esc(S.me.toko || TOKO) + '</div><div class="mail"><code style="font-size:12px">' + esc(appLink(S.me.toko || TOKO)) + '</code><button class="btn g s" id="cpL2">Salin link</button></div></div>' +
@@ -1743,6 +1761,7 @@ VIEWS.pengaturan = function () {
 };
 AFTER.pengaturan = function () {
   CH.jenis = J(S.settings.jenis, ['Dine-in', 'Take away']).slice(); CH.metode = J(S.settings.metode, ['Tunai', 'QRIS', 'Transfer']).slice();
+  fcEditor();
   chipEditor('jnE', 'jenis', ['GoFood', 'GrabFood', 'ShopeeFood', 'Pesan antar WA', 'Katering'], 'Nama jenis pesanan', 'Nama yang mengandung Food, Grab, Gojek, atau Shopee dianggap ojol: harga ojol dipakai dan tanpa pajak.');
   chipEditor('mtE', 'metode', ['QRIS', 'Transfer', 'Debit', 'OVO', 'DANA', 'GoPay', 'Utang / bon'], 'Nama metode bayar', 'Tunai selalu ada karena dipakai untuk hitung uang laci.', ['Tunai']);
   var s = S.settings, newLogo = null, chosen = s.warna || '#E2582B';
@@ -1759,7 +1778,7 @@ AFTER.pengaturan = function () {
   $('setSv').onclick = function () {
     var md = {}; [].forEach.call(document.querySelectorAll('.mdl'), function (c) { md[c.value] = c.checked ? 1 : 0; });
     var list = function (v) { return JSON.stringify(v.split(',').map(function (x) { return x.trim(); }).filter(String)); };
-    var o = { nama_usaha: $('sN').value, tagline: $('sT').value, wa: $('sW').value, alamat: $('sA').value, ig: $('sI').value, prefix_nota: $('sPre').value.toUpperCase(), warna: chosen, footer: $('sFt').value, qr_link: $('sQr').value, qr_teks: $('sQt').value, auto_cetak: $('sAc').checked ? 'TRUE' : 'FALSE', kunci_habis: $('sKh').checked ? 'TRUE' : 'FALSE', struk_logo: $('sSl').checked ? 'TRUE' : 'FALSE', pajak: $('sPj').value || '0', service: $('sSv').value || '0', markup_ojol: $('sMo').value || '0', food_cost: $('sFc').value || '35', jenis: JSON.stringify(CH.jenis), metode: JSON.stringify(CH.metode), modul: JSON.stringify(md) };
+    var o = { nama_usaha: $('sN').value, tagline: $('sT').value, wa: $('sW').value, alamat: $('sA').value, ig: $('sI').value, prefix_nota: $('sPre').value.toUpperCase(), warna: chosen, footer: $('sFt').value, qr_link: $('sQr').value, qr_teks: $('sQt').value, auto_cetak: $('sAc').checked ? 'TRUE' : 'FALSE', kunci_habis: $('sKh').checked ? 'TRUE' : 'FALSE', struk_logo: $('sSl').checked ? 'TRUE' : 'FALSE', pajak: $('sPj').value || '0', service: $('sSv').value || '0', markup_ojol: $('sMo').value || '0', food_cost: $('sFc').value || '35', food_cost_kat: JSON.stringify(FCK), jenis: JSON.stringify(CH.jenis), metode: JSON.stringify(CH.metode), modul: JSON.stringify(md) };
     if (newLogo) o.logo = newLogo;
     save('setSettings', o, this, 'Pengaturan disimpan');
   };
@@ -1767,6 +1786,29 @@ AFTER.pengaturan = function () {
 
 /* daftar yang bisa ditambah/dihapus dengan tombol (jenis pesanan, metode bayar) */
 var CH = { jenis: [], metode: [] };
+/* Daftar kategori + batas modal bahan yang bisa ditambah sendiri oleh pemilik */
+var FCK = {};
+function fcEditor() {
+  var el = $('fcE'); if (!el) return;
+  FCK = {}; var saved = fcKat();
+  kategoriMenu().forEach(function (k) { FCK[k] = num(saved[k]) > 0 ? num(saved[k]) : ''; });
+  function dipakai(k) { return menuList(true).filter(function (m) { return String(m.kategori || '').trim() === k; }).length; }
+  function draw() {
+    var ks = Object.keys(FCK).sort();
+    el.innerHTML = (ks.length ? '<div class="fckat">' + ks.map(function (k) { var n = dipakai(k); return '<div class="fck"><span title="' + esc(k) + '">' + esc(k) + '<br><small class="muted" style="font-weight:400">' + (n ? n + ' menu' : 'belum ada menu') + '</small></span><input class="in fcki" type="number" min="1" max="99" step="any" data-k="' + esc(k) + '" value="' + (FCK[k] ? esc(FCK[k]) : '') + '" placeholder="' + fcUmum() + '"><span class="muted">%</span>' + (n ? '<span style="width:34px;flex:none"></span>' : '<button type="button" class="btn g s" style="width:34px;flex:none;padding:0" data-fcx="' + esc(k) + '" title="Hapus kategori">\u2715</button>') + '</div>'; }).join('') + '</div>' : '<p class="muted" style="margin:0 0 8px;font-size:13px">Belum ada kategori.</p>') +
+      '<div class="row" style="margin-top:10px;gap:8px"><input class="in" id="fcN" placeholder="Nama kategori, mis. Kopi" style="flex:2"><input class="in" id="fcV" type="number" min="1" max="99" step="any" placeholder="%" style="flex:none;width:84px"><button type="button" class="btn s" id="fcA">+ Tambah</button></div>';
+    [].forEach.call(el.querySelectorAll('.fcki'), function (x) { x.oninput = function () { var v = num(x.value); FCK[x.dataset.k] = v > 0 && v < 100 ? v : ''; }; });
+    [].forEach.call(el.querySelectorAll('[data-fcx]'), function (b) { b.onclick = function () { delete FCK[b.dataset.fcx]; draw(); }; });
+    $('fcA').onclick = function () {
+      var n = $('fcN').value.trim().replace(/\s+/g, ' '), v = num($('fcV').value);
+      if (!n) return toast('Isi nama kategori dulu.');
+      if (v && (v <= 0 || v >= 100)) return toast('Batas harus antara 1 dan 99%.');
+      var ada = Object.keys(FCK).filter(function (k) { return k.toLowerCase() === n.toLowerCase(); })[0];
+      FCK[ada || n] = v || ''; draw(); toast('Kategori ditambahkan. Tekan Simpan pengaturan.');
+    };
+  }
+  draw();
+}
 function chipEditor(el, key, saran, ph, note, tetap) {
   tetap = tetap || [];
   function draw() {
