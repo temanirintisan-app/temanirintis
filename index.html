@@ -195,6 +195,11 @@ input,select,textarea{font-size:16px}
 .cari .in{padding-left:38px}
 .row>.cari{margin-bottom:0}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
+.pwwrap{position:relative;display:block;width:100%}
+.row .pwwrap{width:auto}
+.pwwrap>input{width:100%;padding-right:46px}
+.mata{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:36px;height:36px;border:0;background:none;color:var(--muted,#8a817c);cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:8px;padding:0}
+.mata:hover{color:var(--ink,#222);background:rgba(0,0,0,.05)}
 .zps{display:grid;gap:6px}
 .zp{display:flex;align-items:center;gap:8px;text-align:left;border:1.5px solid var(--line,#e5e0dc);background:#fff;border-radius:12px;padding:10px 12px;font:inherit;font-size:14px;cursor:pointer}
 .zp b{min-width:44px}
@@ -1756,6 +1761,23 @@ function chipEditor(el, key, saran, ph, note, tetap) {
 window.addEventListener('unhandledrejection', function (e) { e.preventDefault(); }); // pesan error sudah tampil lewat toast
 try { if ('serviceWorker' in navigator && location.protocol === 'https:' && MODE === 'live') navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
 try { if (MODE === 'live' && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (e) {}
+/* Ikon mata di semua kolom kata sandi / PIN: ketuk untuk melihat atau menyembunyikan isinya */
+function pasangMata(root) {
+  [].forEach.call((root || document).querySelectorAll('input[type="password"]:not([data-mata])'), function (inp) {
+    inp.setAttribute('data-mata', '1');
+    var w = document.createElement('span'); w.className = 'pwwrap';
+    if (inp.style.flex) { w.style.flex = inp.style.flex; inp.style.flex = ''; }
+    inp.parentNode.insertBefore(w, inp); w.appendChild(inp);
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'mata'; b.setAttribute('aria-label', 'Lihat kata sandi'); b.tabIndex = -1;
+    var buka = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+    var tutup = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+    b.innerHTML = buka;
+    b.onmousedown = function (e) { e.preventDefault(); };
+    b.onclick = function () { var lihat = inp.type === 'password'; inp.type = lihat ? 'text' : 'password'; b.innerHTML = lihat ? tutup : buka; b.setAttribute('aria-label', lihat ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'); };
+    w.appendChild(b);
+  });
+}
+try { new MutationObserver(function () { pasangMata(); }).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
 boot();
 
 
