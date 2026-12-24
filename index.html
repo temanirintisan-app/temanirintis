@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#E2582B">
 <title>Kasir App</title>
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon-192.png">
+<link rel="icon" type="image/png" href="favicon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -125,6 +125,7 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 .lg{width:100%;max-width:380px;background:#fff;border-radius:24px;padding:28px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.08)}
 .lg img{width:84px;height:84px;object-fit:contain;border-radius:20px}
 .lg h2{margin:10px 0 2px}
+.lg img.brand{width:190px;height:auto;border-radius:0;display:block;margin:0 auto 4px}
 .pinv{display:flex;justify-content:center;gap:10px;margin:18px 0}
 .pinv i{width:14px;height:14px;border-radius:50%;background:var(--line)}
 .pinv i.f{background:var(--p)}
@@ -876,7 +877,7 @@ function gantiUsaha() { store('ka_toko', null); store('ka_token', null); TOKO = 
 /* ---------- Layar pembuka (versi asli, sebelum usaha dipilih) ---------- */
 function showLanding(err) {
   hideLoad(); $('app').style.display = 'none'; var L = $('login'); L.style.display = 'flex'; applyTheme('#E2582B');
-  L.innerHTML = '<div class="lg"><div class="appic">\ud83e\uddfe</div><h2>Kasir App</h2><p class="muted" style="margin:0 0 16px">Kasir, stok bahan, untung, dan marketing untuk usaha makanan & minuman.</p>' + (err ? '<p class="down" style="font-size:13px">' + esc(err) + '</p>' : '') +
+  L.innerHTML = '<div class="lg"><img class="brand" src="logo.png" alt="Temani Rintis"><h2>Kasir App</h2><p class="muted" style="margin:0 0 16px">Kasir, stok bahan, untung, dan marketing untuk usaha makanan & minuman.</p>' + (err ? '<p class="down" style="font-size:13px">' + esc(err) + '</p>' : '') +
     '<div style="text-align:left"><label class="f">Kode usaha</label><input class="in" id="kU" placeholder="mis. baksobakar482" autocapitalize="off"></div><button class="btn paybtn" id="kM">Masuk ke usaha ini</button>' +
     '<p class="muted" style="font-size:12.5px;margin:12px 0 0">Kode usaha ada di link yang dikirim pemilik, atau di Pengaturan aplikasi.</p><hr><button class="btn g" id="kD" style="width:100%;justify-content:center">Daftarkan usaha baru</button><button class="lnk" id="kC">Coba demo dulu</button></div>';
   var go = function () { var k = $('kU').value.trim().toLowerCase().replace(/^.*[?&]t=/, ''); if (!k) return toast('Isi kode usaha.'); store('ka_toko', k); TOKO = k; $('loading').style.display = 'flex'; L.style.display = 'none'; boot(); };
@@ -922,7 +923,7 @@ function hideLoad() { $('loading').style.display = 'none'; }
 function showLogin() {
   hideLoad(); $('app').style.display = 'none'; var L = $('login'); L.style.display = 'flex';
   var pi = S.pub || {};
-  L.innerHTML = '<div class="lg">' + (pi.logo ? '<img src="' + pi.logo + '" alt="Logo">' : '') + '<h2>' + esc(pi.nama_usaha || 'Kasir App') + '</h2><p class="muted" style="margin:0 0 18px">Masuk dengan email yang didaftarkan pemilik</p>' +
+  L.innerHTML = '<div class="lg">' + (pi.logo ? '<img src="' + pi.logo + '" alt="Logo">' : '<img class="brand" src="logo.png" alt="Temani Rintis">') + '<h2>' + esc(pi.nama_usaha || 'Kasir App') + '</h2><p class="muted" style="margin:0 0 18px">Masuk dengan email yang didaftarkan pemilik</p>' +
     '<div style="text-align:left"><label class="f">Email</label><input class="in" id="lgE" type="email" autocomplete="username" placeholder="nama@gmail.com"><div style="height:10px"></div><label class="f">Kata sandi</label><input class="in" id="lgP" type="password" autocomplete="current-password" placeholder="Kata sandi"></div>' +
     '<button class="btn paybtn" id="lgB">Masuk</button><p class="muted" id="lgM" style="min-height:20px;margin:10px 0 0"></p>' +
     (MODE === 'live' ? '<button class="lnk" id="gT">Bukan usaha ini? Ganti kode usaha</button>' : '<button class="lnk" id="xD">Keluar dari demo</button>') + (MODE === 'demo' ? '<div class="muted" style="font-size:12px;text-align:left;background:var(--bg);padding:10px 12px;border-radius:12px;margin-top:6px"><b>Akun demo</b><br>Pemilik: owner@bakso.demo / 1234<br>Kasir: rina@bakso.demo / 0000<br>Head Bar: dodi@bakso.demo / 0000<br>Marketing: sari@bakso.demo / 0000</div>' : '') + '</div>';
