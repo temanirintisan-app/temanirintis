@@ -475,7 +475,7 @@ var MOCK = {
     function canW(t) { return W.owner || W.akses.some(function (m) { return (MENU_WRITE[m] || []).indexOf(t) >= 0; }); }
     if (a === 'bootstrap') {
       var out = { me: W, now: nowIso(), menus: MENUS, jabatan: JABATAN, settings: JSON.parse(JSON.stringify(s)) }, need = {};
-      out.settings.pin_izin = s.pin_raw ? 'ADA' : ''; delete out.settings.pin_raw;
+      out.settings.pin_izin = s.pin_raw ? 'ADA' : ''; delete out.settings.pin_raw; if (!W.owner && W.akses.indexOf('keuangan') < 0) Object.keys(out.settings).forEach(function (k) { if (/^gaji_/.test(k)) delete out.settings[k]; });
       if (W.mustChange) return out;
       if (W.owner) Object.keys(db).forEach(function (k) { if (k !== 'settings') need[k] = 1; });
       else W.akses.forEach(function (m) { (MENU_TABLES[m] || []).forEach(function (t) { need[t] = 1; }); });
@@ -498,7 +498,7 @@ var MOCK = {
     if (a === 'removeRow') { if (['Target', 'Organik', 'CRM', 'Catatan', 'Plan', 'Kanal', 'KodePromo'].indexOf(p.table) < 0) throw new Error('Data ini tidak bisa dihapus.'); if (!canW(p.table)) throw new Error('Tidak punya akses.'); var kk = this.key(p.table); db[p.table] = (db[p.table] || []).filter(function (x) { return String(x[kk]) !== String(p.key); }); this.save(); return {}; }
     if (a === 'undoRestock') { if (!canW('StokLog')) throw new Error('Tidak punya akses Stok.'); db.StokLog.forEach(function (l) { if ((p.logIds || []).indexOf(l.id) >= 0) l.batal = 'TRUE'; }); db.Kas.forEach(function (k) { if (k.id === p.kasId) { k.batal = 'TRUE'; k.alasan_batal = 'Diurungkan'; } }); (p.bahanPrev || []).forEach(function (b) { db.Bahan.forEach(function (x) { if (x.id === b.id) x.harga = b.harga; }); }); this.save(); return {}; }
     if (a === 'restock') { if (!canW('StokLog')) throw new Error('Tidak punya akses Stok.'); (p.logs || []).forEach(function (l) { l.waktu = nowIso(); l.oleh = W.email; }); db.StokLog = db.StokLog.concat(p.logs || []); if (p.kas) db.Kas.push(p.kas); (p.bahanUpdates || []).forEach(function (b) { var x = db.Bahan.filter(function (y) { return y.id === b.id; })[0]; if (x) Object.assign(x, b); }); this.save(); return {}; }
-    if (a === 'setSettings') { if (!can('pengaturan')) throw new Error('Tidak punya akses Pengaturan.'); if (p.pin_izin !== undefined) { if (p.pin_izin !== 'ADA') { if (p.pin_izin && !/^\d{4,6}$/.test(p.pin_izin)) throw new Error('PIN pemilik harus 4-6 angka.'); db.settings.pin_raw = p.pin_izin; } delete p.pin_izin; } Object.assign(db.settings, p); this.save(); var so = JSON.parse(JSON.stringify(db.settings)); so.pin_izin = so.pin_raw ? 'ADA' : ''; delete so.pin_raw; return so; }
+    if (a === 'setSettings') { if (!can('pengaturan') && !(can('keuangan') && Object.keys(p).length && Object.keys(p).every(function (k) { return /^gaji_/.test(k); }))) throw new Error('Tidak punya akses Pengaturan.'); if (p.pin_izin !== undefined) { if (p.pin_izin !== 'ADA') { if (p.pin_izin && !/^\d{4,6}$/.test(p.pin_izin)) throw new Error('PIN pemilik harus 4-6 angka.'); db.settings.pin_raw = p.pin_izin; } delete p.pin_izin; } Object.assign(db.settings, p); this.save(); var so = JSON.parse(JSON.stringify(db.settings)); so.pin_izin = so.pin_raw ? 'ADA' : ''; delete so.pin_raw; return so; }
     if (a === 'saveAkun') {
       if (!can('akun')) throw new Error('Tidak punya akses Akun.');
       var em = String(p.email || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw new Error('Format email salah.');
@@ -523,8 +523,8 @@ var MOCK = {
 };
 
 var MENUS = ['beranda', 'kasir', 'riwayat', 'menu', 'stok', 'keuangan', 'marketing', 'konten', 'akun', 'pengaturan'];
-var MENU_TABLES = { kasir: ['Menu', 'Bahan', 'KodePromo'], riwayat: [], menu: ['Menu', 'Bahan'], stok: ['Bahan', 'StokLog'], keuangan: ['Kas', 'Aktivitas', 'Kanal', 'KodePromo', 'Shift', 'RekapBulanan'], marketing: ['Target', 'Kanal', 'KodePromo', 'Aktivitas', 'Organik', 'CRM', 'Catatan', 'Plan'], konten: ['Konten'], akun: ['Akun', 'Teguran', 'Shift'], pengaturan: [] };
-var MENU_WRITE = { kasir: ['Transaksi'], menu: ['Menu', 'Bahan'], stok: ['Bahan', 'StokLog', 'Kas'], keuangan: ['Kas', 'Transaksi'], marketing: ['Target', 'Kanal', 'KodePromo', 'Aktivitas', 'Organik', 'CRM', 'Catatan', 'Plan'], konten: ['Konten'], akun: ['Akun', 'Teguran'] };
+var MENU_TABLES = { kasir: ['Menu', 'Bahan', 'KodePromo'], riwayat: [], menu: ['Menu', 'Bahan'], stok: ['Bahan', 'StokLog'], keuangan: ['Kas', 'Aktivitas', 'Kanal', 'KodePromo', 'Shift', 'RekapBulanan', 'Target'], marketing: ['Target', 'Kanal', 'KodePromo', 'Aktivitas', 'Organik', 'CRM', 'Catatan', 'Plan'], konten: ['Konten'], akun: ['Akun', 'Teguran', 'Shift'], pengaturan: [] };
+var MENU_WRITE = { kasir: ['Transaksi'], menu: ['Menu', 'Bahan'], stok: ['Bahan', 'StokLog', 'Kas'], keuangan: ['Kas', 'Transaksi', 'Target'], marketing: ['Target', 'Kanal', 'KodePromo', 'Aktivitas', 'Organik', 'CRM', 'Catatan', 'Plan'], konten: ['Konten'], akun: ['Akun', 'Teguran'] };
 var JABATAN = { 'Pemilik': MENUS.join(','), 'Kasir': 'beranda,kasir,riwayat', 'Head Bar / Kitchen': 'beranda,kasir,riwayat,stok,menu', 'Admin Stok': 'beranda,stok', 'Marketing': 'beranda,marketing,konten', 'Admin Keuangan': 'beranda,riwayat,keuangan' };
 
 /* ================= THEME (warna otomatis dari logo) ================= */
@@ -696,7 +696,7 @@ function genDemo() {
   var Plan = [['p1', 'Minggu 1', 'Setup kode promo & briefing kasir', 'Semua kode promo aktif, kasir paham cara input', 'Owner', 'Selesai'], ['p2', 'Minggu 2', 'Endorse KOL kuliner lokal', '1 KOL tayang + kode unik', 'Owner', 'Selesai'], ['p3', 'Minggu 3', 'Iklan Instagram paket hemat', 'Budget Rp30rb/hari, pantau kode IGADS', 'Owner', 'Berjalan'], ['p4', 'Minggu 4', 'Evaluasi & alihkan budget ke kanal terbaik', 'Matikan kanal dengan CAC tertinggi', 'Owner', 'Belum']].map(function (x) { return { id: x[0], minggu: x[1], fokus: x[2], target: x[3], pic: x[4], status: x[5] }; });
   var Konten = [['c1', addDays(T, 2), 'Instagram', 'Reels', 'Bakso bakar keju lumer: tarikannya sampai mana?', 'Penjualan', 'Ide'], ['c2', addDays(T, 5), 'TikTok', 'Video', 'Tebak berapa tusuk yang habis sehari', 'Engagement', 'Ide']].map(function (x) { return { id: x[0], tanggal: x[1], platform: x[2], format: x[3], judul: x[4], tujuan: x[5], status: x[6], link: '', views: 0, catatan: '', dihapus: 'FALSE' }; });
   var Akun = [['owner@bakso.demo', 'Mang Ujang', 'Pemilik', '1234'], ['rina@bakso.demo', 'Rina', 'Kasir', '0000'], ['dodi@bakso.demo', 'Dodi', 'Head Bar / Kitchen', '0000'], ['sari@bakso.demo', 'Sari', 'Marketing', '0000']].map(function (x) { return { email: x[0], nama: x[1], jabatan: x[2], akses: JABATAN[x[2]], aktif: 'TRUE', pw: x[3] }; });
-  var settings = { nama_usaha: 'Bakso Bakar Mang Ujang', tagline: 'Bakar sekarang, habis sekarang', alamat: 'Jl. Contoh No. 12, Palu', wa: '0812-0000-0000', ig: '@baksobakar.demo', qr_link: 'https://instagram.com/', footer: 'Terima kasih sudah jajan!', logo: demoLogo(), warna: '#E2582B', warna_auto: 'TRUE', pajak: '0', service: '0', markup_ojol: '20', jenis: JSON.stringify(['Dine-in', 'Take away']), metode: JSON.stringify(['Tunai', 'QRIS', 'Transfer']), auto_cetak: 'FALSE', kunci_habis: 'TRUE', pin_raw: '1234', kode_usaha: 'demo', modul: JSON.stringify({ stok: 1, menu: 1, keuangan: 1, marketing: 1, konten: 0 }), food_cost: '35' };
+  var settings = { nama_usaha: 'Bakso Bakar Mang Ujang', tagline: 'Bakar sekarang, habis sekarang', alamat: 'Jl. Contoh No. 12, Palu', wa: '0812-0000-0000', ig: '@baksobakar.demo', qr_link: 'https://instagram.com/', footer: 'Terima kasih sudah jajan!', logo: demoLogo(), warna: '#E2582B', warna_auto: 'TRUE', pajak: '0', service: '0', markup_ojol: '20', jenis: JSON.stringify(['Dine-in', 'Take away']), metode: JSON.stringify(['Tunai', 'QRIS', 'Transfer']), auto_cetak: 'FALSE', kunci_habis: 'TRUE', pin_raw: '1234', kode_usaha: 'demo', modul: JSON.stringify({ stok: 1, menu: 1, keuangan: 1, marketing: 1, konten: 0 }), food_cost: '35', gaji_staf: JSON.stringify([{ id: 'g1', nama: 'Rina', jabatan: 'Kasir', sistem: 'Bulanan', upah: 2000000, tunjangan: 200000, hari: 26 }, { id: 'g2', nama: 'Dodi', jabatan: 'Head Bar / Kitchen', sistem: 'Bulanan', upah: 2300000, tunjangan: 200000, hari: 26 }, { id: 'g3', nama: 'Budi', jabatan: 'Tukang bakar', sistem: 'Harian', upah: 80000, tunjangan: 0, hari: 26 }]) };
   var hariRina = []; for (var hd = 28; hd >= 1; hd--) { var dk = addDays(T, -hd); if (Transaksi.some(function (t) { return String(t.waktu).slice(0, 10) === dk && t.kasir === 'rina@bakso.demo'; })) hariRina.push(dk); }
   var ALASAN = ['Salah input menu', 'Salah pilih metode bayar', 'Pesanan dobel', 'Salah input jumlah'];
   [1, 6, 11, 16].forEach(function (ix, i) { var dk = hariRina[ix]; if (!dk) return; var tb = Transaksi.filter(function (t) { return String(t.waktu).slice(0, 10) === dk && t.kasir === 'rina@bakso.demo' && t.batal !== 'TRUE'; })[0]; if (tb) { tb.batal = 'TRUE'; tb.alasan_batal = ALASAN[i]; } });
@@ -788,10 +788,10 @@ function monthRange(ym) { return [ym + '-01', ym + '-' + pad2(daysIn(ym))]; }
 function summary(from, to) {
   var tr = trxIn(from, to), omzet = 0, hpp = 0, qty = 0;
   tr.forEach(function (t) { omzet += num(t.total); hpp += num(t.hpp); qty += num(t.qty); });
-  var ks = kasIn(from, to), inMan = 0, bahan = 0, opex = 0, byKat = {};
-  ks.forEach(function (k) { var j = num(k.jumlah); if (k.jenis === 'masuk') { inMan += j; return; } if (k.kategori === 'Belanja Bahan') bahan += j; else { opex += j; byKat[k.kategori] = (byKat[k.kategori] || 0) + j; } });
+  var ks = kasIn(from, to), inMan = 0, bahan = 0, opex = 0, prive = 0, byKat = {};
+  ks.forEach(function (k) { var j = num(k.jumlah); if (k.jenis === 'masuk') { inMan += j; return; } if (k.kategori === 'Belanja Bahan') bahan += j; else if (k.kategori === 'Prive Pemilik') prive += j; else { opex += j; byKat[k.kategori] = (byKat[k.kategori] || 0) + j; } });
   var mkt = 0; aktIn(from, to).forEach(function (a) { mkt += num(a.biaya); });
-  return { tc: tr.length, omzet: omzet, hpp: hpp, qty: qty, apc: tr.length ? omzet / tr.length : 0, labaKotor: omzet - hpp, opex: opex, byKat: byKat, mkt: mkt, labaBersih: omzet - hpp - opex - mkt, masuk: omzet + inMan, masukLain: inMan, keluar: bahan + opex + mkt, bahan: bahan, net: omzet + inMan - bahan - opex - mkt, trx: tr };
+  return { tc: tr.length, omzet: omzet, hpp: hpp, qty: qty, apc: tr.length ? omzet / tr.length : 0, labaKotor: omzet - hpp, opex: opex, byKat: byKat, mkt: mkt, labaBersih: omzet - hpp - opex - mkt, masuk: omzet + inMan, masukLain: inMan, keluar: bahan + opex + mkt + prive, bahan: bahan, prive: prive, net: omzet + inMan - bahan - opex - mkt - prive, trx: tr };
 }
 function saldoKas(upto) { var s = summary('2000-01-01', upto || today()); return s.net; }
 function kodeMap() { var m = {}; (S.KodePromo || []).forEach(function (k) { m[String(k.kode).toUpperCase()] = k; }); return m; }
@@ -1144,9 +1144,9 @@ AFTER.beranda = function () {
   wireCommon();
   var b = $('insBox');
   if (b) {
-    var areas = []; if (can('akun')) areas.push('Tim'); if (can('keuangan')) areas.push('Arus kas', 'Target'); if (can('marketing')) areas.push('Marketing', 'Target'); if (can('stok')) areas.push('Stok');
+    var areas = []; if (can('akun')) areas.push('Tim'); if (can('keuangan')) areas.push('Arus kas', 'Target', 'Laba rugi', 'Kas', 'Gaji'); if (can('menu')) areas.push('Menu'); if (S.me.owner) areas.push('Penjualan'); if (can('marketing')) areas.push('Marketing', 'Target'); if (can('stok')) areas.push('Stok');
     var ord = { bad: 0, warn: 1, info: 2, ok: 3 };
-    var list = insights().filter(function (x) { return areas.indexOf(x.a) >= 0; }).map(function (x, i) { x.i = i; return x; }).sort(function (a, c) { return (ord[a.k] - ord[c.k]) || (a.i - c.i); });
+    var list = insights().concat(insights2()).filter(function (x) { return areas.indexOf(x.a) >= 0; }).map(function (x, i) { x.i = i; return x; }).sort(function (a, c) { return (ord[a.k] - ord[c.k]) || (a.i - c.i); });
     var sym = { bad: '!', warn: '!', ok: '\u2713', info: 'i' }, all = V.insAll, shown = all ? list : list.slice(0, 3);
     b.innerHTML = list.length ? shown.map(function (x) { return '<div class="ins ' + x.k + '"><div class="dot">' + sym[x.k] + '</div><div><span class="tagk">' + x.a + '</span><b>' + esc(x.t) + '</b>' + (all ? '<p>' + esc(x.m) + '</p>' : '') + '<div class="do">\u2192 ' + esc(x.d) + '</div></div></div>'; }).join('') + (list.length > 3 ? '<button class="btn g s" id="insT" style="width:100%;justify-content:center">' + (all ? 'Ringkas' : 'Lihat semua (' + list.length + ') dengan penjelasan') + '</button>' : '') : '<div class="empty">Semua aman.</div>';
     if ($('insT')) $('insT').onclick = function () { V.insAll = !V.insAll; render(); };
@@ -1649,8 +1649,10 @@ VIEWS.keuangan = function () {
   var biayaLain = s.opex + s.mkt;
   h += '<div class="untung ' + (s.labaBersih >= 0 ? 'plus' : 'minus') + '"><div class="l">' + (s.labaBersih >= 0 ? 'Untung bersih' : 'Rugi') + ' ' + ymLabel(V.ym) + '</div><div class="v">' + rp(Math.abs(s.labaBersih)) + '</div><div class="s">Penjualan ' + rp(s.omzet) + ' \u2212 modal bahan ' + rp(s.hpp) + ' \u2212 biaya usaha ' + rp(biayaLain) + '</div></div>' +
     '<div class="grid g3" style="margin-top:12px">' + kpi('Penjualan', rp(s.omzet), chg(s.omzet, sp.omzet)) + kpi('Modal bahan terpakai', rp(s.hpp), fp(pct(s.hpp, s.omzet)) + '% dari penjualan') + kpi('Uang di kas ' + (s.net >= 0 ? 'bertambah' : 'berkurang'), '<span class="' + (s.net >= 0 ? 'up' : 'down') + '">' + rp(Math.abs(s.net)) + '</span>', 'Masuk ' + rpk(s.masuk) + ' \u00b7 keluar ' + rpk(s.keluar) + ' (termasuk belanja bahan)') + '</div><div style="height:14px"></div>';
-  h += tabs('ku', [['ringkas', 'Rincian untung'], ['arus', 'Uang masuk & keluar harian'], ['catat', 'Catatan kas'], ['metode', 'Per metode bayar']]);
-  if (tab === 'ringkas') {
+  h += tabs('ku', [['ringkas', 'Rincian untung'], ['lr', 'Laba rugi & target'], ['gaji', 'Gaji karyawan'], ['arus', 'Uang masuk & keluar harian'], ['catat', 'Catatan kas'], ['metode', 'Per metode bayar']]);
+  if (tab === 'lr') h += viewLR();
+  else if (tab === 'gaji') h += viewGaji();
+  else if (tab === 'ringkas') {
     var L = function (a, b, strong, ind) { return '<tr><td style="' + (ind ? 'padding-left:26px;color:var(--mut)' : '') + (strong ? 'font-weight:800' : '') + '">' + a + '</td><td class="r" style="' + (strong ? 'font-weight:800' : '') + '">' + b + '</td></tr>'; };
     h += '<div class="grid g2"><div class="card"><h3>Rincian untung ' + ymLabel(V.ym) + '</h3><table>' + L('Penjualan (' + s.tc + ' transaksi)', rp(s.omzet), 1) + L('Modal bahan terjual (HPP)', '\u2212' + rp(s.hpp), 0, 1) + L('Untung kotor', rp(s.labaKotor), 1) + Object.keys(s.byKat).map(function (k) { return L(esc(k), '\u2212' + rp(s.byKat[k]), 0, 1); }).join('') + L('Marketing', '\u2212' + rp(s.mkt), 0, 1) + L('Untung bersih', '<span class="' + (s.labaBersih >= 0 ? 'up' : 'down') + '">' + rp(s.labaBersih) + '</span>', 1) + '</table><p class="muted" style="margin-bottom:0">Belanja bahan (' + rp(s.bahan) + ') tidak dihitung di sini karena sudah tercermin di HPP. Belanja bahan tetap mengurangi arus kas.</p></div>' +
       '<div class="card"><h3>Ke mana uang keluar?</h3>' + [['Belanja bahan', s.bahan]].concat(Object.keys(s.byKat).map(function (k) { return [k, s.byKat[k]]; })).concat([['Marketing', s.mkt]]).sort(function (a, b) { return b[1] - a[1]; }).map(function (x) { return '<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>' + esc(x[0]) + '</span><b>' + rp(x[1]) + ' <small class="muted">' + fp(pct(x[1], s.keluar)) + '%</small></b></div><div class="meter"><i style="width:' + pct(x[1], s.keluar) + '%"></i></div></div>'; }).join('') + '</div></div>';
@@ -1669,8 +1671,98 @@ VIEWS.keuangan = function () {
   }
   return h;
 };
+/* ---------- LABA RUGI, TARGET OMZET & GAJI KARYAWAN ---------- */
+var LR_GRUP = [['Gaji & karyawan', ['Gaji Karyawan']], ['Sewa tempat', ['Sewa Tempat']], ['Listrik, air & gas', ['Listrik & Air', 'Gas LPG']], ['Kemasan & ATK', ['Kemasan & ATK']], ['Peralatan & perawatan', ['Peralatan', 'Perawatan']], ['Transportasi', ['Transportasi']], ['Lain-lain', ['Lain-lain']]];
+function lrBulan(ym) {
+  var r = monthRange(ym), s = summary(r[0], r[1]), g = {}, pakai = {}, lainMasuk = 0;
+  LR_GRUP.forEach(function (x) { g[x[0]] = 0; x[1].forEach(function (k) { pakai[k] = x[0]; }); });
+  Object.keys(s.byKat).forEach(function (k) { if (k === 'Prive Pemilik') return; g[pakai[k] || 'Lain-lain'] = (g[pakai[k] || 'Lain-lain'] || 0) + s.byKat[k]; });
+  kasIn(r[0], r[1]).forEach(function (k) { if (k.jenis === 'masuk' && k.kategori === 'Pemasukan Lain') lainMasuk += num(k.jumlah); });
+  var beban = s.mkt; Object.keys(g).forEach(function (k) { beban += g[k]; });
+  var pend = s.omzet + lainMasuk, lk = s.omzet - s.hpp, lb = pend - s.hpp - beban;
+  return { ym: ym, s: s, omzet: s.omzet, lain: lainMasuk, pend: pend, hpp: s.hpp, lk: lk, grup: g, mkt: s.mkt, beban: beban, lb: lb, gaji: g['Gaji & karyawan'] || 0, prive: s.byKat['Prive Pemilik'] || 0, tc: s.tc };
+}
+function viewLR() {
+  var a = lrBulan(V.ym), b = lrBulan(addMonths(V.ym, -1)), tg = targetOf(V.ym), tgv = tg ? num(tg.target_sales) : 0;
+  var isNow = V.ym === today().slice(0, 7), dIn = daysIn(V.ym), dPass = isNow ? Math.max(1, +today().slice(8)) : dIn;
+  var proy = isNow ? a.omzet / dPass * dIn : a.omzet, gpm = a.omzet ? a.lk / a.omzet : 0;
+  var est = 0; gajiStaf().forEach(function (x) { est += (x.sistem === 'Harian' ? num(x.upah) * num(x.hari || 26) : num(x.upah)) + num(x.tunjangan); });
+  var gj = Math.max(a.gaji, est), gjEst = a.gaji < est;
+  var tetap = gj + (a.grup['Sewa tempat'] || 0) + (a.grup['Listrik, air & gas'] || 0);
+  var bep = gpm > 0 ? tetap / gpm : 0;
+  var P = function (v, base) { return base ? fp(pct(v, base)) + '%' : '-'; };
+  var row = function (lbl, va, vb, o) { o = o || {}; return '<tr' + (o.top ? ' style="border-top:2px solid var(--line,#e6e6ea)"' : '') + '><td style="' + (o.ind ? 'padding-left:26px;color:var(--mut)' : '') + (o.b ? 'font-weight:800' : '') + '">' + lbl + '</td><td class="r" style="' + (o.b ? 'font-weight:800' : '') + '">' + (o.neg && va ? '\u2212' : '') + (o.cls ? '<span class="' + (va >= 0 ? 'up' : 'down') + '">' + rp(va) + '</span>' : rp(va)) + '</td><td class="r muted">' + P(Math.abs(va), a.omzet) + '</td><td class="r muted">' + (o.neg && vb ? '\u2212' : '') + rp(vb) + '</td></tr>'; };
+  var h = '<div class="grid g4">' + kpi(a.lb >= 0 ? 'Laba bersih' : 'Rugi bersih', '<span class="' + (a.lb >= 0 ? 'up' : 'down') + '">' + rp(Math.abs(a.lb)) + '</span>', chg(a.lb, b.lb)) + kpi('Margin bersih', fp(pct(a.lb, a.omzet)) + '%', 'Laba bersih dibagi penjualan') + kpi('Biaya karyawan', fp(pct(gj, a.omzet)) + '% dari penjualan', rp(gj) + (gjEst ? ' (perkiraan dari data gaji)' : '') + ' \u00b7 umumnya sehat 15\u201330%') + kpi('Titik impas (BEP)', bep ? rp(bep) : '-', bep ? 'Penjualan minimal sebulan agar tidak rugi' : 'Belum cukup data') + '</div><div style="height:14px"></div>';
+  h += '<div class="grid g2"><div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Target omzet ' + ymLabel(V.ym) + '</h3><button class="btn g s" id="lrTg">' + (tgv ? 'Ubah target' : 'Atur target') + '</button></div>' +
+    (tgv ? '<div style="margin:14px 0 6px;font-size:28px;font-weight:800">' + rp(a.omzet) + ' <small class="muted" style="font-size:15px;font-weight:500">dari ' + rp(tgv) + '</small></div><div class="meter"><i style="width:' + Math.min(100, pct(a.omzet, tgv)) + '%"></i></div><p class="muted" style="margin:8px 0 0">' + fp(pct(a.omzet, tgv)) + '% tercapai' + (isNow ? ' \u00b7 hari ke-' + dPass + ' dari ' + dIn + '. Proyeksi akhir bulan <b>' + rp(proy) + '</b>' + (proy < tgv ? ', butuh rata-rata <b>' + rp(Math.max(0, tgv - a.omzet) / Math.max(1, dIn - dPass)) + '/hari</b> untuk mengejar.' : ', di atas target.') : '.') + '</p><p class="muted" style="margin:6px 0 0">Kalau target tercapai dengan untung kotor ' + fp(gpm * 100) + '% dan biaya seperti bulan ini, perkiraan laba bersih <b>' + rp(tgv * gpm - a.beban + a.lain) + '</b>.</p>'
+      : '<p class="muted">Belum ada target omzet untuk bulan ini. Atur target supaya kemajuan penjualan harian terpantau.</p>') + '</div>' +
+    '<div class="card"><h3>Kesehatan usaha</h3>' + [['Untung kotor (setelah bahan)', gpm * 100, 60, 'Di bawah 60% berarti harga jual terlalu tipis atau bahan boros.'], ['Biaya karyawan' + (gjEst ? ' (perkiraan)' : ''), pct(gj, a.omzet), 30, 'Di atas 30% berarti gaji terlalu berat dibanding penjualan.', 1], ['Margin bersih', pct(a.lb, a.omzet), 10, 'Usaha F&B sehat umumnya punya margin bersih 10\u201320%.']].map(function (x) { var ok = x[4] ? x[1] <= x[2] : x[1] >= x[2]; return '<div style="margin-bottom:12px"><div class="row" style="justify-content:space-between"><span>' + x[0] + '</span><b class="' + (ok ? 'up' : 'down') + '">' + fp(x[1]) + '%</b></div><small class="muted">' + (ok ? 'Aman.' : x[3]) + '</small></div>'; }).join('') + '</div></div><div style="height:14px"></div>';
+  h += '<div class="card"><h3>Laporan laba rugi ' + ymLabel(V.ym) + '</h3><div class="tw"><table><tr><th></th><th class="r">' + ymLabel(V.ym) + '</th><th class="r">% penjualan</th><th class="r">' + ymLabel(b.ym) + '</th></tr>' +
+    row('Penjualan (' + a.tc + ' transaksi)', a.omzet, b.omzet, { b: 1 }) + (a.lain || b.lain ? row('Pemasukan lain', a.lain, b.lain, { ind: 1 }) : '') +
+    row('Modal bahan terjual (HPP)', a.hpp, b.hpp, { ind: 1, neg: 1 }) + row('Laba kotor', a.lk, b.lk, { b: 1, top: 1 }) +
+    LR_GRUP.map(function (x) { return (a.grup[x[0]] || b.grup[x[0]]) ? row(x[0], a.grup[x[0]] || 0, b.grup[x[0]] || 0, { ind: 1, neg: 1 }) : ''; }).join('') + row('Marketing & iklan', a.mkt, b.mkt, { ind: 1, neg: 1 }) +
+    row('Total biaya operasional', a.beban, b.beban, { b: 1, top: 1, neg: 1 }) + row(a.lb >= 0 ? 'LABA BERSIH' : 'RUGI BERSIH', a.lb, b.lb, { b: 1, top: 1, cls: 1 }) +
+    '</table></div><p class="muted" style="margin-bottom:0;font-size:13px">Belanja bahan tidak dihitung dua kali (sudah tercermin di HPP). Modal, pinjaman, dan prive pemilik' + (a.prive ? ' (' + rp(a.prive) + ' bulan ini)' : '') + ' tidak termasuk laba rugi karena bukan pendapatan atau biaya usaha.</p></div><div style="height:14px"></div>';
+  var tr = ''; for (var i = 5; i >= 0; i--) { var ym = addMonths(V.ym, -i), m = lrBulan(ym), t2 = targetOf(ym); tr += '<tr><td>' + ymLabel(ym) + '</td><td class="r">' + rp(m.omzet) + '</td><td class="r muted">' + (t2 && num(t2.target_sales) ? fp(pct(m.omzet, num(t2.target_sales))) + '%' : '-') + '</td><td class="r">' + rp(m.lk) + '</td><td class="r">' + rp(m.beban) + '</td><td class="r ' + (m.lb >= 0 ? 'up' : 'down') + '">' + rp(m.lb) + '</td></tr>'; }
+  h += '<div class="card"><h3>6 bulan terakhir</h3><div class="tw"><table><tr><th>Bulan</th><th class="r">Penjualan</th><th class="r">vs target</th><th class="r">Laba kotor</th><th class="r">Biaya operasional</th><th class="r">Laba bersih</th></tr>' + tr + '</table></div></div>';
+  return h;
+}
+function wireLR() {
+  if (!$('lrTg')) return;
+  $('lrTg').onclick = function () {
+    var tg = targetOf(V.ym) || { bulan: V.ym, target_sales: 0, target_tc: 0, pagu_pct: 5, catatan: '' };
+    modal('Target omzet ' + ymLabel(V.ym), '<div class="fg"><div class="full"><label class="f">Target penjualan sebulan</label><input class="in" id="tgV" data-money inputmode="numeric" value="' + (num(tg.target_sales) ? fmtNum(num(tg.target_sales)) : '') + '" placeholder="mis. 30.000.000"></div></div><p class="muted" style="font-size:13px">Patokan: penjualan bulan lalu ' + rp(lrBulan(addMonths(V.ym, -1)).omzet) + '. Target yang baik biasanya naik 10\u201320%.</p><div class="acts"><button class="btn" id="tgS">Simpan target</button></div>');
+    [].forEach.call(document.querySelectorAll('#modal input[data-money]'), moneyInput);
+    $('tgS').onclick = function () { var v = num($('tgV').value); if (!v) return toast('Isi target penjualannya.'); var row = JSON.parse(JSON.stringify(tg)); row.bulan = V.ym; row.target_sales = v; if (!num(row.target_tc)) row.target_tc = 0; save('upsert', { table: 'Target', row: row }, this, 'Target disimpan').then(closeModal); };
+  };
+}
+/* ---- Gaji karyawan: data staf di Pengaturan (gaji_staf), pembayaran tercatat sebagai pengeluaran "Gaji Karyawan" ---- */
+function gajiStaf() { return J((S.settings || {}).gaji_staf, []) || []; }
+function gajiDibayar(id, ym) { return (S.Kas || []).filter(function (k) { return k.ref === 'gaji:' + id + ':' + ym && !isT(k.batal); })[0] || null; }
+function viewGaji() {
+  var st = gajiStaf(), a = lrBulan(V.ym), tot = 0, sudah = 0;
+  st.forEach(function (x) { var pd = gajiDibayar(x.id, V.ym); if (pd) sudah += num(pd.jumlah); tot += pd ? num(pd.jumlah) : (x.sistem === 'Harian' ? num(x.upah) * num(x.hari || 26) : num(x.upah)) + num(x.tunjangan); });
+  var h = '<div class="grid g3">' + kpi('Perkiraan total gaji ' + ymLabel(V.ym), rp(tot), fp(pct(tot, a.omzet)) + '% dari penjualan bulan ini') + kpi('Sudah dibayar', rp(sudah), st.filter(function (x) { return gajiDibayar(x.id, V.ym); }).length + ' dari ' + st.length + ' karyawan') + kpi('Belum dibayar', rp(Math.max(0, tot - sudah)), 'Pembayaran otomatis masuk laba rugi') + '</div><div style="height:14px"></div>';
+  h += '<div class="card"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px"><h3 style="margin:0">Penggajian ' + ymLabel(V.ym) + '</h3><button class="btn g s" id="gjAdd">+ Tambah karyawan</button></div>' +
+    (st.length ? '<div class="tw"><table><tr><th>Karyawan</th><th>Sistem</th><th class="r">Gaji pokok / upah</th><th class="r">Tunjangan</th><th>Status</th><th></th></tr>' + st.map(function (x) { var pd = gajiDibayar(x.id, V.ym); return '<tr><td><b>' + esc(x.nama) + '</b><br><small class="muted">' + esc(x.jabatan || '') + '</small></td><td>' + esc(x.sistem || 'Bulanan') + '</td><td class="r">' + rp(x.upah) + (x.sistem === 'Harian' ? '<small class="muted">/hari</small>' : '') + '</td><td class="r">' + rp(x.tunjangan) + '</td><td>' + (pd ? '<span class="pill ok">Dibayar ' + rp(pd.jumlah) + '</span><br><small class="muted">' + fdate(pd.tanggal) + '</small>' : '<span class="pill bad">Belum</span>') + '</td><td class="r"><button class="btn s" data-gb="' + x.id + '"' + (pd ? ' disabled' : '') + '>Bayar</button> <button class="btn g s" data-ge="' + x.id + '">Ubah</button></td></tr>'; }).join('') + '</table></div>'
+      : '<div class="empty">Belum ada data karyawan. Tambahkan karyawan beserta gaji pokok atau upah hariannya.</div>') +
+    '<p class="muted" style="margin-bottom:0;font-size:13px">Saat menekan Bayar, isi bonus, lembur, atau potongan (misalnya kasbon). Pembayarannya tercatat sebagai pengeluaran <b>Gaji Karyawan</b> dan otomatis mengurangi laba bersih. Data gaji hanya terlihat oleh akun dengan akses Keuangan.</p></div>';
+  return h;
+}
+function simpanStaf(list, btn, msg) { return busy(btn, call('setSettings', { gaji_staf: JSON.stringify(list) })).then(function () { return refresh(); }).then(function () { closeModal(); render(); toast(msg); }).catch(function (e) { toast(e.message); }); }
+function wireGaji() {
+  if (!$('gjAdd')) return;
+  var form = function (x) {
+    var baru = !x; x = x || { id: uid('g'), nama: '', jabatan: '', sistem: 'Bulanan', upah: 0, tunjangan: 0, hari: 26 };
+    modal(baru ? 'Tambah karyawan' : 'Ubah data karyawan', '<div class="fg"><div><label class="f">Nama</label><input class="in" id="gN" value="' + esc(x.nama) + '"></div><div><label class="f">Jabatan</label><input class="in" id="gJ" value="' + esc(x.jabatan || '') + '" placeholder="Kasir, Tukang bakar..."></div><div><label class="f">Sistem gaji</label><select class="in" id="gS"><option' + (x.sistem !== 'Harian' ? ' selected' : '') + '>Bulanan</option><option' + (x.sistem === 'Harian' ? ' selected' : '') + '>Harian</option></select></div><div><label class="f" id="gUl">' + (x.sistem === 'Harian' ? 'Upah per hari' : 'Gaji pokok sebulan') + '</label><input class="in" id="gU" data-money inputmode="numeric" value="' + (num(x.upah) ? fmtNum(num(x.upah)) : '') + '"></div><div><label class="f">Tunjangan tetap sebulan</label><input class="in" id="gT" data-money inputmode="numeric" value="' + (num(x.tunjangan) ? fmtNum(num(x.tunjangan)) : '') + '" placeholder="0"></div><div><label class="f">Perkiraan hari kerja (harian)</label><input class="in" id="gH" inputmode="numeric" value="' + (x.hari || 26) + '"></div></div><div class="acts"><button class="btn" id="gSv">Simpan</button>' + (baru ? '' : '<button class="btn d" id="gDel">Hapus karyawan</button>') + '</div>');
+    [].forEach.call(document.querySelectorAll('#modal input[data-money]'), moneyInput);
+    $('gS').onchange = function () { $('gUl').textContent = this.value === 'Harian' ? 'Upah per hari' : 'Gaji pokok sebulan'; };
+    $('gSv').onclick = function () { var nm = $('gN').value.trim(); if (!nm) return toast('Isi nama karyawan.'); if (!num($('gU').value)) return toast('Isi gaji pokok atau upahnya.'); var o = { id: x.id, nama: nm, jabatan: $('gJ').value.trim(), sistem: $('gS').value, upah: num($('gU').value), tunjangan: num($('gT').value), hari: num($('gH').value) || 26 }; var list = gajiStaf().filter(function (y) { return y.id !== x.id; }); list.push(o); simpanStaf(list, this, 'Data karyawan disimpan'); };
+    if ($('gDel')) $('gDel').onclick = function () { simpanStaf(gajiStaf().filter(function (y) { return y.id !== x.id; }), this, 'Karyawan dihapus dari penggajian. Riwayat pembayaran tetap ada.'); };
+  };
+  $('gjAdd').onclick = function () { form(null); };
+  [].forEach.call(document.querySelectorAll('[data-ge]'), function (b) { b.onclick = function () { form(gajiStaf().filter(function (y) { return y.id === b.dataset.ge; })[0]); }; });
+  [].forEach.call(document.querySelectorAll('[data-gb]'), function (b) {
+    b.onclick = function () {
+      var x = gajiStaf().filter(function (y) { return y.id === b.dataset.gb; })[0]; if (!x) return;
+      var harian = x.sistem === 'Harian';
+      modal('Bayar gaji ' + x.nama + ' \u00b7 ' + ymLabel(V.ym), '<div class="fg">' + (harian ? '<div><label class="f">Hari masuk</label><input class="in" id="bH" inputmode="numeric" value="' + (x.hari || 26) + '"></div>' : '') + '<div><label class="f">Bonus</label><input class="in" id="bB" data-money inputmode="numeric" placeholder="0"></div><div><label class="f">Lembur</label><input class="in" id="bL" data-money inputmode="numeric" placeholder="0"></div><div><label class="f">Potongan / kasbon</label><input class="in" id="bP" data-money inputmode="numeric" placeholder="0"></div><div><label class="f">Tanggal bayar</label><input class="in" type="date" id="bT" value="' + today() + '"></div><div><label class="f">Metode</label><select class="in" id="bM"><option>Transfer</option><option>Tunai</option></select></div></div><div class="card" style="margin:12px 0;padding:14px;box-shadow:none;background:var(--bg,#f4f4f6)" id="bRk"></div><div class="acts"><button class="btn" id="bOk">Catat pembayaran</button></div>');
+      [].forEach.call(document.querySelectorAll('#modal input[data-money]'), moneyInput);
+      var hit = function () { var pokok = harian ? num(x.upah) * num(($('bH') || {}).value || 0) : num(x.upah), tot = pokok + num(x.tunjangan) + num($('bB').value) + num($('bL').value) - num($('bP').value); return { pokok: pokok, tot: tot }; };
+      var draw = function () { var r = hit(); $('bRk').innerHTML = '<div class="row" style="justify-content:space-between"><span>' + (harian ? 'Upah ' + num(($('bH') || {}).value || 0) + ' hari' : 'Gaji pokok') + '</span><b>' + rp(r.pokok) + '</b></div><div class="row" style="justify-content:space-between"><span>Tunjangan</span><b>' + rp(x.tunjangan) + '</b></div><div class="row" style="justify-content:space-between;font-size:20px;margin-top:6px"><span><b>Total dibayar</b></span><b>' + rp(r.tot) + '</b></div>'; };
+      [].forEach.call(document.querySelectorAll('#modal input'), function (i) { i.addEventListener('input', draw); }); draw();
+      $('bOk').onclick = function () {
+        var r = hit(); if (r.tot <= 0) return toast('Total gaji harus lebih dari 0.');
+        if (gajiDibayar(x.id, V.ym)) return toast('Gaji bulan ini sudah dicatat.');
+        var rinci = (harian ? num($('bH').value) + ' hari x ' + fmtNum(x.upah) : 'pokok ' + fmtNum(r.pokok)) + (num(x.tunjangan) ? ' + tunjangan ' + fmtNum(x.tunjangan) : '') + (num($('bB').value) ? ' + bonus ' + fmtNum(num($('bB').value)) : '') + (num($('bL').value) ? ' + lembur ' + fmtNum(num($('bL').value)) : '') + (num($('bP').value) ? ' - potongan ' + fmtNum(num($('bP').value)) : '');
+        var row = { id: uid('k'), tanggal: $('bT').value || today(), jenis: 'keluar', kategori: 'Gaji Karyawan', ket: 'Gaji ' + x.nama + ' ' + ymLabel(V.ym) + ' (' + rinci + ')', jumlah: r.tot, metode: $('bM').value, ref: 'gaji:' + x.id + ':' + V.ym, oleh: S.me.email, batal: 'FALSE' };
+        save('upsert', { table: 'Kas', row: row }, this, 'Gaji ' + x.nama + ' tercatat').then(closeModal);
+      };
+    };
+  });
+}
 AFTER.keuangan = function () {
-  wireCommon();
+  wireCommon(); wireLR(); wireGaji();
   if (!$('kAdd')) return;
   $('kAdd').onclick = kasForm;
   [].forEach.call(document.querySelectorAll('[data-vk]'), function (b) { b.onclick = function () { voidDialog('Kas', b.dataset.vk, 'Batalkan catatan kas ini? Data tetap tersimpan sebagai riwayat.'); }; });
@@ -1983,6 +2075,124 @@ function pasangMata(root) {
   });
 }
 try { new MutationObserver(function () { pasangMata(); }).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+/* ---------- ASISTEN ANALISA ----------
+   Analisa otomatis berbasis aturan bisnis F&B yang umum dipakai:
+   - Modal bahan (food cost) sehat 28-35% penjualan
+   - Biaya karyawan sehat 20-30% penjualan
+   - Prime cost (bahan + karyawan) sebaiknya di bawah 60-65%
+   - Sewa/tempat sebaiknya 6-10% penjualan, listrik-air-gas 3-5%, marketing 1-4% (boleh lebih saat promosi awal)
+   - Menu engineering (Kasavana & Smith): Bintang, Kuda Beban, Teka-teki, Anjing
+   Semua angka dihitung dari data usaha sendiri; patokan hanya pembanding. */
+var BENCH = { food: [28, 35, 40], labor: [20, 30, 35], prime: [60, 65, 70], sewa: [6, 10, 15], util: [3, 5, 8], mkt: [1, 4, 8], margin: [5, 10] };
+function insights2() {
+  var out = [], T = today(), ym = ymOf(T), dPass = +T.slice(8, 10), dIn = daysIn(ym);
+  function add(kind, area, title, msg, act) { out.push({ k: kind, a: area, t: title, m: msg, d: act }); }
+  var R = function (v) { return Math.round(v / 500) * 500; };
+  // ===== LABA RUGI (pakai bulan berjalan; kalau baru awal bulan, pakai bulan lalu agar adil)
+  if (S.Kas) {
+    var useYm = dPass < 7 ? addMonths(ym, -1) : ym, a = lrBulan(useYm), lbl = useYm === ym ? 'bulan ini' : ymLabel(useYm);
+    if (a.omzet > 0) {
+      var est = 0; gajiStaf().forEach(function (x) { est += (x.sistem === 'Harian' ? num(x.upah) * num(x.hari || 26) : num(x.upah)) + num(x.tunjangan); });
+      if (useYm === ym) est = est * dPass / dIn;
+      var gj = Math.max(a.gaji, est), fc = pct(a.hpp, a.omzet), lab = pct(gj, a.omzet), prime = fc + lab, sewa = pct(a.grup['Sewa tempat'] || 0, a.omzet), util = pct(a.grup['Listrik, air & gas'] || 0, a.omzet), mk = pct(a.mkt, a.omzet), mg = pct(a.lb, a.omzet);
+      if (a.lb < 0) { var tetap = gj + (a.grup['Sewa tempat'] || 0) + (a.grup['Listrik, air & gas'] || 0), gpm = a.omzet ? a.lk / a.omzet : 0, bep = gpm > 0 ? tetap / gpm : 0; add('bad', 'Laba rugi', 'Usaha rugi ' + rp(-a.lb) + ' ' + lbl, 'Penjualan ' + rp(a.omzet) + ' belum cukup menutup modal bahan ' + rp(a.hpp) + ' dan biaya operasional ' + rp(a.beban) + '.', bep ? 'Titik impas sekitar ' + rp(bep) + ' sebulan. Fokus naikkan penjualan ke angka itu, atau pangkas biaya terbesar dulu.' : 'Periksa harga jual: untung kotor setelah bahan terlalu tipis.'); }
+      else if (mg < BENCH.margin[0]) add('warn', 'Laba rugi', 'Untung bersih tipis: ' + fp(mg) + '% dari penjualan', 'Dari setiap Rp100rb penjualan, yang benar-benar jadi untung hanya Rp' + fmtNum(Math.round(mg * 1000)) + '. Usaha F&B yang sehat umumnya menyisakan 10% atau lebih.', 'Cari kebocoran terbesar di bawah ini (bahan, karyawan, atau sewa), lalu perbaiki satu per satu.');
+      else add('ok', 'Laba rugi', 'Untung bersih ' + fp(mg) + '% dari penjualan', 'Untung bersih ' + lbl + ' ' + rp(a.lb) + '.', mg >= BENCH.margin[1] ? 'Sisihkan sebagian untung untuk dana darurat (minimal 3 bulan biaya tetap) sebelum ekspansi.' : 'Sudah untung. Naikkan ke 10% dengan merapikan biaya bahan dan karyawan.');
+      if (fc > BENCH.food[1]) add(fc > BENCH.food[2] ? 'bad' : 'warn', 'Laba rugi', 'Modal bahan ' + fp(fc) + '% dari penjualan (sehat 28\u201335%)', 'Bahan terlalu besar dibanding harga jual. Penyebab umum: harga bahan naik, porsi tidak konsisten, bahan terbuang, atau harga jual belum disesuaikan.', 'Buka Menu & HPP: naikkan harga menu yang modalnya di atas 35%, atau samakan porsi dengan resep.');
+      if (lab > BENCH.labor[1]) add(lab > BENCH.labor[2] ? 'bad' : 'warn', 'Gaji', 'Biaya karyawan ' + fp(lab) + '% dari penjualan (sehat 20\u201330%)', 'Gaji ' + rp(gj) + ' terlalu berat dibanding penjualan ' + rp(a.omzet) + (a.gaji < est ? ' (dihitung dari data gaji karena belum dibayar)' : '') + '.', 'Atur jadwal kerja mengikuti jam ramai, hindari terlalu banyak orang di jam sepi, atau naikkan penjualan per karyawan.');
+      if (prime > BENCH.prime[1]) add(prime > BENCH.prime[2] ? 'bad' : 'warn', 'Laba rugi', 'Bahan + karyawan (prime cost) ' + fp(prime) + '% dari penjualan', 'Patokan usaha makanan: bahan + karyawan sebaiknya di bawah 60\u201365%. Di atas itu, sisa uang untuk sewa, listrik, dan untung jadi sangat sempit.', 'Turunkan salah satu: modal bahan (harga/porsi) atau jam kerja karyawan di jam sepi.');
+      if (sewa > BENCH.sewa[1]) add(sewa > BENCH.sewa[2] ? 'bad' : 'warn', 'Laba rugi', 'Sewa tempat ' + fp(sewa) + '% dari penjualan (wajar 6\u201310%)', 'Sewa adalah biaya tetap: semakin tinggi penjualan, persentasenya otomatis turun.', 'Kejar penjualan lewat jam sepi dan pesanan online; kalau tetap di atas 15%, pertimbangkan negosiasi atau lokasi lain saat kontrak habis.');
+      if (util > BENCH.util[1] + 1) add('warn', 'Laba rugi', 'Listrik, air & gas ' + fp(util) + '% dari penjualan (wajar 3\u20135%)', 'Biaya utilitas lebih tinggi dari umumnya.', 'Cek alat yang menyala terus saat tidak dipakai, kompor/gas bocor, dan pemakaian freezer.');
+      if (mk > BENCH.mkt[2]) add('warn', 'Laba rugi', 'Biaya marketing ' + fp(mk) + '% dari penjualan', 'Umumnya 1\u20134%, boleh lebih tinggi sementara saat promosi pembukaan.', 'Lihat menu Marketing: hentikan kanal yang belum menghasilkan pembeli, pindahkan anggaran ke kanal yang terbukti.');
+      // runway kas
+      var saldo = saldoKas(), bulanTetap = gj + (a.grup['Sewa tempat'] || 0) + (a.grup['Listrik, air & gas'] || 0);
+      if (useYm === ym && dPass > 0) bulanTetap = bulanTetap * dIn / dPass;
+      if (bulanTetap > 0 && saldo < bulanTetap) add(saldo < bulanTetap / 2 ? 'bad' : 'warn', 'Kas', 'Uang kas hanya cukup ' + fp(Math.max(0, saldo) / bulanTetap * 30) + ' hari biaya tetap', 'Saldo kas tercatat ' + rp(saldo) + ', sedangkan gaji + sewa + listrik sekitar ' + rp(bulanTetap) + ' sebulan.', 'Tahan belanja besar dan prive pemilik. Idealnya punya cadangan kas minimal 1\u20133 bulan biaya tetap.');
+      if (a.prive && a.lb > 0 && a.prive > a.lb) add('warn', 'Kas', 'Prive pemilik lebih besar dari untung', 'Uang yang diambil pemilik ' + rp(a.prive) + ', sedangkan untung bersih ' + rp(a.lb) + '. Selisihnya menggerus modal usaha.', 'Tetapkan gaji pemilik tetap per bulan dan ambil dari untung, bukan dari kas harian.');
+    }
+    // ===== GAJI
+    var st = gajiStaf();
+    if (!st.length && a.omzet > 0) add('info', 'Gaji', 'Data gaji karyawan belum diisi', 'Tanpa data gaji, laba rugi bisa terlihat lebih besar dari kenyataan.', 'Buka Keuangan \u2192 Gaji karyawan, tambahkan karyawan dan gaji pokoknya.');
+    else if (st.length && dPass >= 25) { var belum = st.filter(function (x) { return !gajiDibayar(x.id, ym); }); if (belum.length) add('info', 'Gaji', belum.length + ' karyawan belum digaji bulan ini', belum.slice(0, 4).map(function (x) { return x.nama; }).join(', ') + '.', 'Catat pembayaran lewat Keuangan \u2192 Gaji karyawan supaya laba rugi akurat.'); }
+  }
+  // ===== MENU ENGINEERING (30 hari terakhir)
+  if (S.Menu && S.Bahan) {
+    var from = addDays(T, -29), q = {}, tot = 0;
+    trxIn(from, T).forEach(function (t) { J(t.items, []).forEach(function (i) { q[i.m] = (q[i.m] || 0) + num(i.q); tot += num(i.q); }); });
+    var ms = menuList().filter(function (m) { return num(m.harga) > 0; });
+    var noRes = ms.filter(function (m) { return !menuHpp(m); });
+    if (noRes.length) add('info', 'Menu', noRes.length + ' menu belum punya resep/HPP', noRes.slice(0, 4).map(function (m) { return m.nama; }).join(', ') + '. Modal dan untung menu ini belum bisa dihitung.', 'Isi resep (bahan & takaran) di Menu & HPP supaya stok dan laba akurat.');
+    var lim = num((S.settings || {}).food_cost) || 35;
+    var mahal = ms.filter(function (m) { var h = menuHpp(m); return h && h / num(m.harga) * 100 > lim + 3; }).sort(function (x, y) { return menuHpp(y) / num(y.harga) - menuHpp(x) / num(x.harga); });
+    if (mahal.length) { var m0 = mahal[0], h0 = menuHpp(m0); add('warn', 'Menu', 'Modal ' + m0.nama + ' ' + fp(h0 / num(m0.harga) * 100) + '% dari harga jual' + (mahal.length > 1 ? ' (+' + (mahal.length - 1) + ' menu lain)' : ''), 'Batas modal bahan yang kamu pakai ' + lim + '%. Harga sekarang ' + rp(m0.harga) + ', modal ' + rp(h0) + '.', 'Naikkan harga ke sekitar ' + rp(R(h0 / (lim / 100))) + ', atau kurangi bahan termahal di resepnya.'); }
+    var dataM = ms.filter(function (m) { return menuHpp(m); }).map(function (m) { var h = num(m.harga); return { m: m, n: q[m.id] || 0, cm: h - menuHpp(m) }; });
+    if (tot >= 30 && dataM.length >= 4) {
+      var nAll = 0, cmAll = 0; dataM.forEach(function (x) { nAll += x.n; cmAll += x.cm * x.n; });
+      var cmAvg = nAll ? cmAll / nAll : 0, popMin = 0.7 / dataM.length;
+      var grp = { star: [], plow: [], puz: [], dog: [] };
+      dataM.forEach(function (x) { var pop = nAll ? x.n / nAll >= popMin : false, prof = x.cm >= cmAvg; grp[pop ? (prof ? 'star' : 'plow') : (prof ? 'puz' : 'dog')].push(x); });
+      var nm = function (l) { return l.sort(function (x, y) { return y.n - x.n; }).slice(0, 3).map(function (x) { return x.m.nama; }).join(', '); };
+      if (grp.star.length) add('ok', 'Menu', 'Menu bintang: ' + nm(grp.star), 'Laku dan untungnya per porsi di atas rata-rata (' + rp(cmAvg) + '). Ini penopang usaha.', 'Jaga kualitas & porsinya, taruh paling depan di menu, jadikan wajah promosi.');
+      if (grp.plow.length) add('warn', 'Menu', 'Laku tapi untung tipis: ' + nm(grp.plow), 'Banyak dipesan, tapi untung per porsinya di bawah rata-rata. Semakin laku, semakin sedikit tambahan untung.', 'Naikkan harga sedikit (Rp1.000\u20132.000), rapikan porsi, atau jual paket dengan minuman yang untungnya besar.');
+      if (grp.puz.length) add('info', 'Menu', 'Untung besar tapi jarang dipesan: ' + nm(grp.puz), 'Untung per porsi di atas rata-rata, tapi pembeli belum banyak yang memilih.', 'Promosikan: foto lebih menarik, rekomendasi kasir, atau taruh di posisi yang mudah dilihat.');
+      if (grp.dog.length) add('warn', 'Menu', 'Jarang laku dan untung tipis: ' + nm(grp.dog), 'Menu ini memakan tempat, bahan, dan waktu persiapan tanpa banyak hasil.', 'Pertimbangkan dihapus atau diganti, apalagi kalau bahannya cepat basi.');
+    }
+  }
+  // ===== PENJUALAN: jam ramai, rata-rata belanja, pembatalan
+  if (S.Transaksi) {
+    var f14 = addDays(T, -13), tr = trxIn(f14, T);
+    if (tr.length >= 20) {
+      var jam = {}; tr.forEach(function (t) { var h = +String(t.waktu).slice(11, 13); jam[h] = (jam[h] || 0) + 1; });
+      var best = Object.keys(jam).sort(function (x, y) { return jam[y] - jam[x]; }), b0 = +best[0], blok = (jam[b0] || 0) + (jam[b0 + 1] || 0), sepi = best[best.length - 1];
+      add('info', 'Penjualan', 'Jam paling ramai: ' + pad2(b0) + '.00\u2013' + pad2(b0 + 2) + '.00', fp(pct(blok, tr.length)) + '% transaksi 14 hari terakhir terjadi di jam ini. Jam paling sepi sekitar ' + pad2(+sepi) + '.00.', 'Siapkan bahan & orang sebelum jam ramai. Jam sepi cocok untuk promo khusus atau persiapan.');
+      var hari = {}, nH = {}; tr.forEach(function (t) { var d = String(t.waktu).slice(0, 10), w = new Date(d + 'T00:00:00').getDay(); hari[w] = (hari[w] || 0) + num(t.total); nH[d] = w; });
+      var cnt = {}; Object.keys(nH).forEach(function (d) { cnt[nH[d]] = (cnt[nH[d]] || 0) + 1; });
+      var HN = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'], avgH = Object.keys(hari).map(function (w) { return [w, hari[w] / (cnt[w] || 1)]; }).sort(function (x, y) { return y[1] - x[1]; });
+      if (avgH.length >= 5) add('info', 'Penjualan', 'Hari terkuat ' + HN[avgH[0][0]] + ', terlemah ' + HN[avgH[avgH.length - 1][0]], 'Rata-rata omzet ' + HN[avgH[0][0]] + ' ' + rp(avgH[0][1]) + ', ' + HN[avgH[avgH.length - 1][0]] + ' ' + rp(avgH[avgH.length - 1][1]) + '.', 'Buat promo khusus di hari ' + HN[avgH[avgH.length - 1][0]] + ' untuk mengangkat hari sepi.');
+    }
+    var sNow = summary(ym + '-01', T), pm = addMonths(ym, -1), sPrev = summary(pm + '-01', pm + '-' + pad2(daysIn(pm)));
+    if (sNow.tc >= 20 && sPrev.tc >= 20) { var c = (sNow.apc - sPrev.apc) / sPrev.apc * 100; if (c <= -10) add('warn', 'Penjualan', 'Rata-rata belanja turun ' + fp(-c) + '%', 'Per transaksi sekarang ' + rp(sNow.apc) + ', bulan lalu ' + rp(sPrev.apc) + '.', 'Latih kasir menawarkan tambahan (minuman, topping) atau buat paket hemat yang nilainya lebih besar.'); else if (c >= 10) add('ok', 'Penjualan', 'Rata-rata belanja naik ' + fp(c) + '%', 'Per transaksi sekarang ' + rp(sNow.apc) + '.', 'Pertahankan cara kasir menawarkan menu tambahan.'); }
+    if (S.me && (S.me.owner || can('akun'))) {
+      var f30 = addDays(T, -29), all = (S.Transaksi || []).filter(function (t) { var d = String(t.waktu).slice(0, 10); return d >= f30 && d <= T; }), per = {};
+      all.forEach(function (t) { var k = String(t.kasir).split('@')[0], p = per[k] || (per[k] = { n: 0, b: 0 }); p.n++; if (isT(t.batal)) p.b++; });
+      Object.keys(per).forEach(function (k) { var p = per[k]; if (p.n >= 20 && p.b >= 3 && p.b / p.n > 0.03) add('warn', 'Penjualan', 'Pembatalan oleh ' + k + ': ' + p.b + ' dari ' + p.n + ' transaksi', 'Di atas 3% dalam 30 hari. Pembatalan sering bisa karena salah input, tapi juga bisa celah uang hilang.', 'Cek alasan pembatalan di Riwayat dan cocokkan dengan uang laci saat tutup shift.'); });
+    }
+  }
+  // ===== DISKON, OJOL, KETERGANTUNGAN MENU, TREN MINGGUAN
+  if (S.Transaksi) {
+    var f30b = addDays(T, -29), t30 = trxIn(f30b, T), om30 = 0, ds30 = 0, oj = 0;
+    t30.forEach(function (t) { om30 += num(t.total); ds30 += num(t.diskon); if (isOjol(t.jenis)) oj++; });
+    if (om30 > 0 && ds30 / (om30 + ds30) * 100 > 5) add('warn', 'Penjualan', 'Diskon memakan ' + fp(ds30 / (om30 + ds30) * 100) + '% penjualan', 'Total potongan 30 hari ' + rp(ds30) + '. Diskon langsung mengurangi untung, bukan omzet saja.', 'Batasi diskon di 3\u20135%. Lebih baik bonus barang yang modalnya kecil daripada potong harga.');
+    if (oj >= 5 && S.Menu) { var mk2 = num((S.settings || {}).markup_ojol), mur = menuList().filter(function (m) { return num(m.harga) > 0 && hargaFor(m, 'ojol') < num(m.harga) * 1.2; }); if (mur.length) add('warn', 'Menu', 'Harga ojol hampir sama dengan harga toko (' + mur.length + ' menu)', 'Aplikasi ojol umumnya memotong sekitar 20% dari harga. Kalau harga sama, untung pesanan online jauh lebih tipis.', 'Naikkan harga ojol sekitar 20\u201325% di atas harga toko (atur di Pengaturan atau Menu).'); }
+    if (S.Menu) { var qm = {}, tq = 0; t30.forEach(function (t) { J(t.items, []).forEach(function (i) { var v = num(i.q) * num(i.h || i.harga); qm[i.n || i.m] = (qm[i.n || i.m] || 0) + v; tq += v; }); });
+      var top = Object.keys(qm).sort(function (x, y) { return qm[y] - qm[x]; })[0]; if (tq > 0 && top && qm[top] / tq > 0.5 && Object.keys(qm).length >= 3) add('info', 'Menu', top + ' menyumbang ' + fp(qm[top] / tq * 100) + '% penjualan menu', 'Usaha sangat bergantung pada satu menu. Kalau bahannya naik harga atau langka, omzet ikut terpukul.', 'Kuatkan menu kedua lewat paket atau promosi, dan amankan pemasok bahan utama (minimal 2 pemasok).'); }
+    var w1 = summary(addDays(T, -6), T), w0 = summary(addDays(T, -13), addDays(T, -7));
+    if (w0.omzet > 0 && w1.tc + w0.tc >= 20) { var ch2 = (w1.omzet - w0.omzet) / w0.omzet * 100, ct = w0.tc ? (w1.tc - w0.tc) / w0.tc * 100 : 0;
+      if (ch2 <= -15) add('warn', 'Penjualan', 'Omzet 7 hari terakhir turun ' + fp(-ch2) + '%', rp(w1.omzet) + ' vs ' + rp(w0.omzet) + ' minggu sebelumnya. ' + (ct <= -10 ? 'Penyebab utamanya jumlah pembeli berkurang.' : 'Jumlah pembeli relatif sama, belanja per orang yang turun.'), ct <= -10 ? 'Fokus mendatangkan pembeli: konten, promo jam sepi, ajak pelanggan lama kembali.' : 'Fokus menaikkan belanja per orang: tawarkan minuman/topping, buat paket.');
+      else if (ch2 >= 15) add('ok', 'Penjualan', 'Omzet 7 hari terakhir naik ' + fp(ch2) + '%', rp(w1.omzet) + ' vs ' + rp(w0.omzet) + ' minggu sebelumnya.', 'Cari tahu pemicunya (promo, konten, hari libur) lalu ulangi. Pastikan stok bahan cukup.'); }
+  }
+  return out;
+}
+var ASISTEN_AREA = { beranda: null, keuangan: ['Laba rugi', 'Kas', 'Gaji', 'Arus kas', 'Target'], menu: ['Menu'], stok: ['Stok'], marketing: ['Marketing', 'Target'], riwayat: ['Penjualan'] };
+function asistenPanel(view) {
+  var areas = ASISTEN_AREA[view]; if (!areas) return '';
+  var ord = { bad: 0, warn: 1, info: 2, ok: 3 }, list;
+  try { list = insights().concat(insights2()).filter(function (x) { return areas.indexOf(x.a) >= 0; }); } catch (e) { return ''; }
+  var seen = {}; list = list.filter(function (x) { if (seen[x.t]) return false; seen[x.t] = 1; return true; }).map(function (x, i) { x.i = i; return x; }).sort(function (a, c) { return (ord[a.k] - ord[c.k]) || (a.i - c.i); });
+  if (!list.length) return '';
+  V.asAll = V.asAll || {}; var all = V.asAll[view], shown = all ? list : list.slice(0, 3), sym = { bad: '!', warn: '!', ok: '\u2713', info: 'i' };
+  return '<div class="card asisten" style="margin-bottom:14px"><h3 style="display:flex;align-items:center;gap:8px;margin-top:0">\u2728 Asisten Analisa <small class="muted" style="font-weight:500;font-size:12px">dihitung otomatis dari datamu \u00b7 patokan usaha F&amp;B sehat</small></h3>' +
+    shown.map(function (x) { return '<div class="ins ' + x.k + '"><div class="dot">' + sym[x.k] + '</div><div><span class="tagk">' + x.a + '</span><b>' + esc(x.t) + '</b><p style="margin:4px 0 0">' + esc(x.m) + '</p><div class="do">\u2192 ' + esc(x.d) + '</div></div></div>'; }).join('') +
+    (list.length > 3 ? '<button class="btn g s" data-asall="' + view + '" style="width:100%;justify-content:center">' + (all ? 'Ringkas' : 'Lihat semua analisa (' + list.length + ')') + '</button>' : '') + '</div>';
+}
+function pasangAsisten(view) {
+  var top = document.querySelector('.top'); if (!top || !ASISTEN_AREA[view]) return;
+  var old = document.querySelector('.asisten'); if (old) old.remove();
+  var h = asistenPanel(view); if (!h) return;
+  top.insertAdjacentHTML('afterend', h);
+  var b = document.querySelector('[data-asall]'); if (b) b.onclick = function () { V.asAll[view] = !V.asAll[view]; pasangAsisten(view); };
+}
+Object.keys(ASISTEN_AREA).forEach(function (v) { if (!ASISTEN_AREA[v]) return; var orig = AFTER[v]; AFTER[v] = function () { if (orig) orig.apply(this, arguments); try { pasangAsisten(v); } catch (e) { } }; });
 boot();
 
 
