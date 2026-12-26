@@ -352,13 +352,15 @@ function call(action, payload, _try) {
   if (!_try && !BG_CALL) { loadOn(); var pr = call(action, payload, -1); pr.then(loadOff, loadOff); return pr; }
   _try = _try > 0 ? _try : 0;
   if (MODE === 'demo') return new Promise(function (res, rej) { setTimeout(function () { try { res(JSON.parse(JSON.stringify(MOCK.api(action, payload || {}, TOKEN)))); } catch (e) { rej(e); } }, 0); });
-  return fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, payload: payload || {}, token: TOKEN, toko: TOKO }) })
-    .then(function (r) { NET.down = false; return r.json(); }, function () { NET.down = true; setTimeout(updNet, 0); throw new Error('SINYAL: Koneksi terputus. Data BELUM tersimpan, periksa internet lalu coba lagi.'); })
+  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tmo = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : 0;
+  return fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, payload: payload || {}, token: TOKEN, toko: TOKO }), signal: ctl ? ctl.signal : undefined })
+    .then(function (r) { clearTimeout(tmo); NET.down = false; return r.text().then(function (tx) { try { return JSON.parse(tx); } catch (e) { return { ok: false, msg: 'SIBUK: Server Google sedang sibuk.' }; } }); }, function () { clearTimeout(tmo); NET.down = true; setTimeout(updNet, 0); throw new Error('SINYAL: Koneksi terputus. Data BELUM tersimpan, periksa internet lalu coba lagi.'); })
     .then(function (r) {
       if (r && r.ok) return r.data;
       var msg = (r && r.msg) || 'Gagal';
       if (r && r.err === 'SESSION') { store('ka_token', null); TOKEN = ''; setTimeout(showLogin, 50); }
       if (/^SIBUK/.test(msg) && _try < 2) return sleep(1200 * (_try + 1)).then(function () { return call(action, payload, _try + 1); });
+      if (/^SIBUK/.test(msg) && action === 'checkout') throw new Error('SINYAL: Server sedang sibuk. Transaksi disimpan dulu di HP.');
       throw new Error(msg.replace(/^(SIBUK|HABIS): /, ''));
     });
 }
