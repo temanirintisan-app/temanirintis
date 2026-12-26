@@ -1,5 +1,5 @@
 // Kasir App: halaman selalu ambil versi terbaru dari internet, cadangan dipakai hanya kalau sinyal putus.
-var CACHE = 'kasir-app-v5';
+var CACHE = 'kasir-app-v7';
 self.addEventListener('install', function (e) { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './icon-maskable-192.png', './icon-maskable-512.png', './favicon.png', './logo.png']); })); });
 self.addEventListener('activate', function (e) { e.waitUntil(caches.keys().then(function (k) { return Promise.all(k.filter(function (x) { return x !== CACHE; }).map(function (x) { return caches.delete(x); })); }).then(function () { return self.clients.claim(); })); });
 self.addEventListener('fetch', function (e) {
