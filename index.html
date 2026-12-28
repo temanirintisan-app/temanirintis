@@ -270,7 +270,7 @@ input,select,textarea{font-size:16px}
 <button id="net" class="net" style="display:none" onclick="panelAntre()"></button>
 <script>
 /* ================= KONFIGURASI =================
-   API_URL: link Aplikasi Web Apps Script (berakhiran /exec) yang di-deploy Dimas SEKALI.
+   API_URL: link Aplikasi Web Apps Script (berakhiran /exec) yang di-deploy pemilik aplikasi SEKALI.
    Kosong / belum diganti = aplikasi berjalan sebagai DEMO di HP ini saja. */
 var API_URL = 'https://script.google.com/macros/s/AKfycbyZDFcnsq1laM049I8jCKxIwOV1rgIJ_spHS4MjDBJDZAQXAxNYzPk1J8zNtD7fnqg/exec';
 var APP_VERSI = 'KA-V2';
@@ -317,11 +317,21 @@ function store(k, v) { try { if (v === undefined) return localStorage.getItem(k)
 
 /* ================= BACKEND ================= */
 var LIVE = /^https:\/\/script\.google\.com\//.test(API_URL);
-if (Q.demo !== undefined) store('ka_mode', 'demo');
+if (Q.demo !== undefined) store('ka_mode', 'demo'); else if (Q.t || Q.daftar) store('ka_mode', null); // link usaha tidak boleh membuka demo
 var MODE = (!LIVE || store('ka_mode') === 'demo') ? 'demo' : 'live';
-if (Q.t) store('ka_toko', String(Q.t).toLowerCase());
+if (Q.t) store('ka_toko', bersihKode(Q.t));
 var TOKO = MODE === 'demo' ? 'demo' : (store('ka_toko') || '');
-var TOKEN = store('ka_token') || '';
+/* Sesi disimpan per usaha: pemilik beberapa cabang bisa berpindah link di HP yang sama tanpa membuka data cabang yang salah. */
+function tokoDariToken(t) { try { return atob(String(t).split('.')[0].replace(/-/g, '+').replace(/_/g, '/')).split('|')[0]; } catch (e) { return ''; } }
+function kunciToken() { return MODE === 'demo' ? 'ka_token' : 'ka_token_' + TOKO; }
+function simpanToken(t) { TOKEN = t || ''; store(kunciToken(), t || null); }
+function ambilToken() {
+  var t = store(kunciToken()) || ''; if (MODE === 'demo' || t) return t;
+  var lama = store('ka_token') || '', kl = tokoDariToken(lama).toLowerCase(); // sesi dari versi sebelumnya dipindah ke usaha pemiliknya
+  if (kl) { if (!store('ka_token_' + kl)) store('ka_token_' + kl, lama); store('ka_token', null); }
+  return TOKO ? store(kunciToken()) || '' : '';
+}
+var TOKEN = ambilToken();
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 /* Layar redup + loading berputar selama menunggu server (hanya untuk aksi yang ditunggu orang, bukan kirim otomatis di belakang) */
 var BG_CALL = 0, LOAD = { n: 0, t: null, t2: null };
@@ -348,20 +358,27 @@ function loadOff() {
   clearTimeout(LOAD.t); clearTimeout(LOAD.t2);
   var o = document.getElementById('ovl'); if (o) o.classList.remove('on');
 }
+/* Batas tunggu server. Transaksi kasir dibuat singkat karena aman masuk antrean; pekerjaan berat diberi waktu supaya tidak dianggap gagal padahal server masih bekerja. */
+function batasWaktu(a) {
+  if (a === 'checkout' || a === 'ping' || a === 'cekLisensi') return 30000;
+  if (a === 'daftar' || a === 'importAll' || a === 'resetData' || a === 'arsipkan') return 300000;
+  if ((a === 'publicInfo' || a === 'bootstrap') && TOKEN && store('ka_cache_' + TOKO)) return 25000; // ada data cadangan di HP
+  return 120000;
+}
 function call(action, payload, _try) {
   if (!_try && !BG_CALL) { loadOn(); var pr = call(action, payload, -1); pr.then(loadOff, loadOff); return pr; }
   _try = _try > 0 ? _try : 0;
   if (MODE === 'demo') return new Promise(function (res, rej) { setTimeout(function () { try { res(JSON.parse(JSON.stringify(MOCK.api(action, payload || {}, TOKEN)))); } catch (e) { rej(e); } }, 0); });
-  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tmo = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : 0;
+  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tmo = ctl ? setTimeout(function () { ctl.abort(); }, batasWaktu(action)) : 0;
   return fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, payload: payload || {}, token: TOKEN, toko: TOKO }), signal: ctl ? ctl.signal : undefined })
-    .then(function (r) { clearTimeout(tmo); NET.down = false; return r.text().then(function (tx) { try { return JSON.parse(tx); } catch (e) { return { ok: false, msg: 'SIBUK: Server Google sedang sibuk.' }; } }); }, function () { clearTimeout(tmo); NET.down = true; setTimeout(updNet, 0); throw new Error('SINYAL: Koneksi terputus. Data BELUM tersimpan, periksa internet lalu coba lagi.'); })
+    .then(function (r) { clearTimeout(tmo); NET.down = false; return r.text().then(function (tx) { try { return JSON.parse(tx); } catch (e) { return { ok: false, msg: 'SIBUK: Server Google sedang sibuk.' }; } }); }, function () { clearTimeout(tmo); NET.down = true; setTimeout(updNet, 0); throw new Error(ctl && ctl.signal.aborted ? 'SINYAL: Server lama menjawab. Muat ulang dan cek dulu apakah datanya sudah masuk sebelum mengulang.' : 'SINYAL: Koneksi terputus. Data BELUM tersimpan, periksa internet lalu coba lagi.'); })
     .then(function (r) {
       if (r && r.ok) return r.data;
       var msg = (r && r.msg) || 'Gagal';
-      if (r && r.err === 'SESSION') { store('ka_token', null); TOKEN = ''; setTimeout(showLogin, 50); }
-      if (/^SIBUK/.test(msg) && _try < 2) return sleep(1200 * (_try + 1)).then(function () { return call(action, payload, _try + 1); });
+      if (r && r.err === 'SESSION' && action !== 'cekLisensi') { simpanToken(''); V.infoMasuk = msg; setTimeout(showLogin, 50); }
+      if (/^SIBUK/.test(msg) && _try < 2 && action !== 'daftar') return sleep(1200 * (_try + 1)).then(function () { return call(action, payload, _try + 1); });
       if (/^SIBUK/.test(msg) && action === 'checkout') throw new Error('SINYAL: Server sedang sibuk. Transaksi disimpan dulu di HP.');
-      throw new Error(msg.replace(/^(SIBUK|HABIS): /, ''));
+      throw new Error(action === 'daftar' ? msg : msg.replace(/^(SIBUK|HABIS): /, ''));
     });
 }
 
@@ -915,57 +932,176 @@ function can(m) { if (!S.me) return false; if (S.offlineCache && ['beranda', 'ka
 /* ================= APP STATE & BOOT ================= */
 var V = { view: 'beranda', cart: [], jenis: 'Dine-in', metode: 'Tunai', kode: '', diskon: 0, cat: 'Semua', ym: today().slice(0, 7), tab: {}, riwDate: today(), q: '' };
 function boot() {
+  if (MODE === 'live' && Q.daftar) { // link dari email lisensi
+    var ld = lisDari(Q.daftar), baru = Q.daftar === 'baru'; Q.daftar = '';
+    if (!ld) return baru ? showDaftar('') : showLanding('Kode lisensi di link tidak lengkap. Salin kodenya dari email pembelian.');
+    return bukaLisensi(ld).catch(function (e) { showLanding(pesanMasuk(e), ld); });
+  }
   if (MODE === 'live' && !TOKO) return showLanding();
+  tandaiAlamat();
   call('publicInfo').then(function (pi) {
     S.pub = pi; if (pi.warna) applyTheme(pi.warna);
-    if (TOKEN) return refresh().then(function () { showApp(); }).catch(function () { showLogin(); });
+    if (TOKEN) return refresh().then(function () { showApp(); }, function (e) {
+      if (TOKEN) throw e; // sinyal lambat bukan berarti harus masuk ulang. Sesi habis: layar masuk sudah dibuka oleh call()
+    });
     showLogin();
   }).catch(function (e) {
-    if (MODE === 'live' && /^SINYAL/.test(e.message) && TOKEN && muatCache()) { showApp(); return toast('Offline: memakai data terakhir. Transaksi tetap bisa dicatat.'); }
-    if (MODE === 'live' && /tidak ditemukan|tidak berlaku/i.test(e.message)) { store('ka_toko', null); store('ka_token', null); TOKEN = ''; TOKO = ''; return showLanding(e.message); }
+    if (MODE === 'live' && /SINYAL|sibuk|ramai/i.test(e.message) && TOKEN && muatCache()) { showApp(); return toast('Internet belum tersambung: memakai data terakhir. Transaksi tetap bisa dicatat.'); }
+    if (MODE === 'live' && /tidak ditemukan|tidak berlaku/i.test(e.message)) { var kl = TOKO; simpanToken(''); store('ka_toko', null); TOKO = ''; return showLanding(e.message, kl); }
     hideLoad(); $('login').style.display = 'flex';
-    $('login').innerHTML = '<div class="lg"><h2>Belum bisa terhubung</h2><p class="muted">' + esc(e.message) + '</p><button class="btn paybtn" onclick="location.reload()">Coba lagi</button>' + (MODE === 'live' ? '<button class="lnk" id="gT">Ganti usaha</button>' : '') + '</div>';
+    $('login').innerHTML = '<div class="lg"><h2>Belum bisa terhubung</h2><p class="muted">' + esc(pesanMasuk(e)) + '</p><button class="btn paybtn" onclick="location.reload()">Coba lagi</button>' + (MODE === 'live' ? '<button class="lnk" id="gT">Ganti usaha</button>' : '') + '</div>';
     if ($('gT')) $('gT').onclick = gantiUsaha;
   });
 }
 function appLink(kode) { return location.origin + location.pathname + '?t=' + encodeURIComponent(kode || TOKO); }
-function gantiUsaha() { store('ka_toko', null); store('ka_token', null); TOKO = ''; TOKEN = ''; S = {}; showLanding(); }
-/* ---------- Layar pembuka (versi asli, sebelum usaha dipilih) ---------- */
-function showLanding(err) {
-  hideLoad(); $('app').style.display = 'none'; var L = $('login'); L.style.display = 'flex'; applyTheme('#E2582B');
-  L.innerHTML = '<div class="lg"><img class="brand" src="logo.png" alt="Temani Rintis"><h2>Kasir App</h2><p class="muted" style="margin:0 0 16px">Kasir, stok bahan, untung, dan marketing untuk usaha makanan & minuman.</p>' + (err ? '<p class="down" style="font-size:13px">' + esc(err) + '</p>' : '') +
-    '<div style="text-align:left"><label class="f">Kode usaha</label><input class="in" id="kU" placeholder="mis. baksobakar482" autocapitalize="off"></div><button class="btn paybtn" id="kM">Masuk ke usaha ini</button>' +
-    '<p class="muted" style="font-size:12.5px;margin:12px 0 0">Kode usaha ada di link yang dikirim pemilik, atau di Pengaturan aplikasi.</p><hr><button class="btn g" id="kD" style="width:100%;justify-content:center">Daftarkan usaha baru</button><button class="lnk" id="kC">Coba demo dulu</button></div>';
-  var go = function () { var k = $('kU').value.trim().toLowerCase().replace(/^.*[?&]t=/, ''); if (!k) return toast('Isi kode usaha.'); store('ka_toko', k); TOKO = k; $('loading').style.display = 'flex'; L.style.display = 'none'; boot(); };
-  $('kM').onclick = go; $('kU').onkeydown = function (e) { if (e.key === 'Enter') go(); };
-  $('kD').onclick = showDaftar;
-  $('kC').onclick = function () { store('ka_mode', 'demo'); location.reload(); };
+function gantiUsaha() { store('ka_toko', null); TOKO = ''; TOKEN = ''; S = {}; showLanding(); }
+/* ---------- Kode lisensi & kode usaha: hasil salin-tempel dari WhatsApp/email sering membawa spasi, bintang, atau tanda kutip ---------- */
+var WA_PENJUAL = '6281524711717';
+function polaLis(x) {
+  var m = String(x || '').toUpperCase().match(/KSR[\s\-_.\u2010-\u2015\u2212]+([A-Z0-9]{4})[\s\-_.\u2010-\u2015\u2212]*([A-Z0-9]{4})(?![A-Z0-9])/);
+  return m ? 'KSR-' + m[1] + '-' + m[2] : '';
 }
-function showDaftar() {
-  var L = $('login');
-  L.innerHTML = '<div class="lg" style="max-width:520px"><h2>Daftarkan usaha</h2><div style="text-align:left">' +
-    '<div class="steps"><div><span class="n">1</span> Buat salinan spreadsheet template yang kamu terima (File \u2192 Buat salinan).</div><div><span class="n">2</span> Di salinan itu, klik <b>Bagikan</b> lalu tambahkan email ini sebagai <b>Editor</b>:<div class="mail"><code id="sE">memuat...</code><button class="btn g s" id="cpE">Salin</button></div></div><div><span class="n">3</span> Isi formulir di bawah.</div></div>' +
-    '<label class="f">Kode lisensi</label><input class="in" id="dL" placeholder="KSR-XXXX-XXXX" style="text-transform:uppercase">' +
-    '<div style="height:10px"></div><label class="f">Link spreadsheet salinanmu</label><input class="in" id="dS" placeholder="https://docs.google.com/spreadsheets/d/...">' +
+function lisDari(x) { return polaLis(x) || polaLis('KSR-' + String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^KSR/, '')); } // untuk kolom yang pasti berisi kode lisensi
+function pesanMasuk(e) { return /SINYAL|SIBUK|sibuk|ramai/i.test(e.message) ? 'Internet lambat atau server sedang ramai. Periksa internet, lalu coba lagi.' : e.message; }
+function bersihKode(x) { return String(x || '').toLowerCase().replace(/[\s\u200b-\u200d\ufeff*_~`"'\u201c\u201d\u2018\u2019<>()\[\],.;:!?]+/g, ''); }
+function bersihEmail(x) { return String(x || '').replace(/[\s\u200b-\u200d\ufeff]+/g, '').toLowerCase(); }
+function waPenjual(teks) { return 'https://wa.me/' + WA_PENJUAL + '?text=' + encodeURIComponent(teks); }
+/* Salin teks: beberapa browser menolak papan klip modern, jadi ada cara cadangan dan pesannya jujur */
+function salinTeks(t, pesan) {
+  var cadangan = function () { var a = document.createElement('textarea'), ok = false; a.value = t; a.style.cssText = 'position:fixed;top:0;opacity:0'; document.body.appendChild(a); a.select(); try { a.setSelectionRange(0, t.length); ok = document.execCommand('copy'); } catch (e) {} a.remove(); toast(ok ? pesan : 'Belum tersalin. Tekan lama teksnya, lalu pilih Salin.'); };
+  try { navigator.clipboard.writeText(t).then(function () { toast(pesan); }, cadangan); } catch (e) { cadangan(); }
+}
+function pakaiToko(k) { TOKO = bersihKode(k); store('ka_toko', TOKO || null); TOKEN = TOKO ? ambilToken() : ''; }
+/* Kode usaha selalu ada di alamat, jadi bookmark dan ikon di layar utama langsung membuka usaha yang benar.
+   iPhone: manifest bawaan selalu membuka halaman kosong tanpa kode usaha, jadi dilepas supaya ikon memakai alamat ini. */
+function tandaiAlamat() {
+  if (MODE !== 'live') return;
+  try {
+    var mau = location.pathname + (TOKO ? '?t=' + encodeURIComponent(TOKO) : '');
+    if (location.pathname + location.search !== mau) history.replaceState(null, '', mau);
+    var m = document.querySelector('link[rel=manifest]');
+    if (m && TOKO && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) m.parentNode.removeChild(m);
+  } catch (e) {}
+}
+function hintBrowser() { return /Instagram|FBAN|FBAV|FB_IAB|musical_ly|BytedanceWebview|Line\//i.test(navigator.userAgent || '') ? '<div class="steps" style="text-align:left">Kamu membuka ini dari dalam aplikasi lain. Ketuk <b>titik tiga</b>, lalu pilih <b>Buka di browser</b>, supaya kamu tetap masuk dan bisa mencetak struk.</div>' : ''; }
+function layarMuat() { $('login').style.display = 'none'; $('loading').style.display = 'flex'; }
+/* Layar tunggu dengan hitungan detik, untuk pekerjaan server yang memang agak lama */
+function layarTunggu(teks) {
+  var o = loadEl(), t0 = Date.now(), isi = function () { o.querySelector('#ovlT').innerHTML = esc(teks) + '<br><small class="muted" style="font-weight:500">' + Math.round((Date.now() - t0) / 1000) + ' detik. Jangan tutup halaman ini.</small>'; };
+  o.querySelector('#ovlX').style.display = 'none'; isi(); o.classList.add('on');
+  var iv = setInterval(isi, 1000);
+  return { teks: function (t) { teks = t; isi(); }, selesai: function () { clearInterval(iv); o.classList.remove('on'); } };
+}
+/* Kode lisensi: yang sudah dipakai langsung diarahkan ke usahanya, yang baru langsung ke formulir pendaftaran */
+function bukaLisensi(lis) {
+  return callBg('cekLisensi', { lisensi: lis }).then(function (r) {
+    if (r.status === 'siap') return showDaftar(lis, r);
+    if (r.status === 'terpakai') { pakaiToko(r.toko); V.infoMasuk = 'Kode lisensi ini milik ' + (r.nama || r.toko) + '. Masuk dengan email dan kata sandi yang kamu buat saat mendaftar.'; layarMuat(); return boot(); }
+    throw new Error(r.status === 'tidak_ada' ? 'Kode lisensi ' + lis + ' tidak ditemukan. Salin persis dari email pembelian.' : 'Kode lisensi ' + lis + ' sudah tidak berlaku. Hubungi penjual aplikasi.');
+  }, function (e) {
+    if (/SINYAL|SIBUK|sibuk|ramai/i.test(e.message)) throw e;
+    return showDaftar(lis); // server versi lama belum mengenal pengecekan ini
+  });
+}
+/* ---------- Layar pembuka (sebelum usaha dipilih) ---------- */
+function showLanding(err, isi) {
+  hideLoad(); $('app').style.display = 'none'; var L = $('login'); L.style.display = 'flex'; applyTheme('#E2582B'); tandaiAlamat();
+  L.innerHTML = '<div class="lg"><img class="brand" src="logo.png" alt="Temani Rintis"><h2>Kasir App</h2><p class="muted" style="margin:0 0 16px">Kasir, stok bahan, untung, dan marketing untuk usaha makanan & minuman.</p>' + hintBrowser() +
+    '<div style="text-align:left"><label class="f">Kode usaha atau kode lisensi</label><input class="in" id="kU" placeholder="mis. baksobakar482" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(isi || '') + '"></div><p class="down" id="kE" style="font-size:13px;margin:8px 0 0;text-align:left">' + esc(typeof err === 'string' ? err : '') + '</p><button class="btn paybtn" id="kM">Masuk</button>' +
+    '<div class="muted" style="font-size:12.5px;margin:12px 0 0;text-align:left;line-height:1.6"><b>Sudah terdaftar?</b> Ketik kode usahamu.<br><b>Lupa kode usaha?</b> Ketik kode lisensi (KSR-...) dari email pembelian.<br><b>Karyawan?</b> Minta link dari pemilik.</div><hr><button class="btn g" id="kD" style="width:100%;justify-content:center">Daftarkan usaha baru</button><button class="lnk" id="kC">Coba demo dulu</button></div>';
+  var salah = function (m) { hideLoad(); L.style.display = 'flex'; $('kE').textContent = m; $('kU').focus(); };
+  var go = function () {
+    var raw = $('kU').value.trim(), t = raw.match(/[?&]t=([^&#\s]+)/i), lis = polaLis(raw); $('kE').textContent = '';
+    if (!raw) return salah('Isi kode usaha atau kode lisensi dulu.');
+    if (t || !lis) {
+      var k = bersihKode(t ? t[1] : raw);
+      if (!k || k.length > 30 || /@|\//.test(k)) return salah(/@/.test(k) ? 'Ini alamat email. Di sini isi kode usaha dulu, email diisi di layar berikutnya.' : 'Kode usaha tidak dikenali. Contoh: baksobakar482');
+      pakaiToko(k); layarMuat(); return boot();
+    }
+    busy($('kM'), bukaLisensi(lis)).catch(function (e) { salah(pesanMasuk(e)); });
+  };
+  $('kM').onclick = go; $('kU').onkeydown = function (e) { if (e.key === 'Enter') go(); };
+  $('kD').onclick = function () { showDaftar(polaLis($('kU').value)); };
+  $('kC').onclick = function () { store('ka_mode', 'demo'); location.href = location.pathname; };
+}
+/* Isian formulir (tanpa kata sandi) disimpan sementara di HP, supaya pindah ke Google Sheets lalu kembali tidak menghapus ketikan */
+function showDaftar(lisAwal, info) {
+  var draf = J(store('ka_draf'), {}) || {}; lisAwal = lisAwal || draf.dL || '';
+  try { history.replaceState(null, '', location.pathname + '?daftar=' + encodeURIComponent(polaLis(lisAwal) || 'baru')); } catch (e) {}
+  hideLoad(); $('app').style.display = 'none'; var L = $('login'); L.style.display = 'flex'; applyTheme('#E2582B'); window.scrollTo(0, 0);
+  L.innerHTML = '<div class="lg" style="max-width:520px"><h2>Daftarkan usaha</h2><p class="muted" style="margin:0 0 12px">Cukup sekali. Siapkan kode lisensi dari email pembelian.</p>' + hintBrowser() + '<div style="text-align:left">' +
+    '<label class="f">Kode lisensi</label><input class="in" id="dL" placeholder="KSR-XXXX-XXXX" autocapitalize="characters" autocorrect="off" spellcheck="false" style="text-transform:uppercase" value="' + esc(lisAwal || '') + '"><div id="dLi" style="font-size:13px;line-height:1.5;margin:6px 0 12px"></div>' +
+    '<div class="steps"><div><span class="n">1</span> <span id="dT1">Buat salinan spreadsheet template dari email pembelianmu (File \u2192 Buat salinan).</span></div><div><span class="n">2</span> Buka salinan itu, klik <b>Bagikan</b>, lalu tambahkan email ini sebagai <b>Editor</b>:<div class="mail"><code id="sE">memuat...</code><button type="button" class="btn g s" id="cpE">Salin</button></div></div><div><span class="n">3</span> Salin link spreadsheet itu, lalu isi formulir di bawah.</div></div>' +
+    '<label class="f">Link spreadsheet salinanmu</label><input class="in" id="dS" placeholder="https://docs.google.com/spreadsheets/d/..." autocapitalize="off" autocorrect="off" spellcheck="false">' +
     '<div style="height:10px"></div><label class="f">Nama usaha</label><input class="in" id="dN" placeholder="mis. Bakso Bakar Mang Ujang">' +
     '<div style="height:10px"></div><label class="f">Zona waktu usaha (dipilih sekali, tidak bisa diubah sendiri)</label><div class="zps" id="dZ">' + [['Asia/Jakarta', 'WIB', 'Jawa, Sumatera, Kalbar, Kalteng'], ['Asia/Makassar', 'WITA', 'Sulawesi, Bali, NTB, NTT, Kalsel, Kaltim'], ['Asia/Jayapura', 'WIT', 'Maluku, Papua']].map(function (z) { return '<button type="button" class="zp" data-z="' + z[0] + '" title="' + z[2] + '"><b>' + z[1] + '</b> <span class="muted" style="font-size:11px">' + z[2] + '</span></button>'; }).join('') + '</div>' +
-    '<div class="fg" style="margin-top:10px"><div><label class="f">Nama pemilik</label><input class="in" id="dO"></div><div><label class="f">Email pemilik</label><input class="in" id="dE" type="email" autocomplete="username"></div></div>' +
+    '<div class="fg" style="margin-top:10px"><div><label class="f">Nama pemilik</label><input class="in" id="dO"></div><div><label class="f">Email pemilik (untuk masuk)</label><input class="in" id="dE" type="email" autocomplete="username"></div></div>' +
     '<div style="height:10px"></div><label class="f">Buat kata sandi (min. 6 karakter)</label><input class="in" id="dP" type="password" autocomplete="new-password"></div>' +
-    '<button class="btn paybtn" id="dG">Daftarkan</button><p class="muted" id="dM" style="min-height:20px;margin:10px 0 0"></p><button class="lnk" id="dB">\u2190 Kembali</button></div>';
-  callBg('ping').then(function (r) { $('sE').textContent = r.email; }).catch(function () { $('sE').textContent = '(gagal memuat, cek internet)'; });
-  $('cpE').onclick = function () { var t = $('sE').textContent; try { navigator.clipboard.writeText(t); toast('Email disalin'); } catch (e) { toast(t); } };
+    '<button class="btn paybtn" id="dG">Daftarkan</button><p class="down" id="dM" style="min-height:20px;margin:10px 0 0"></p><a class="lnk" target="_blank" rel="noopener" href="' + waPenjual('Halo, saya butuh bantuan mendaftarkan usaha di Kasir App.') + '">Butuh bantuan? Chat WhatsApp</a><br><button class="lnk" id="dB">\u2190 Kembali</button></div>';
+  var ambilEmail = function () { $('sE').textContent = 'memuat...'; callBg('ping').then(function (r) { if ($('sE')) $('sE').textContent = r.email; }).catch(function () { if ($('sE')) $('sE').textContent = 'Gagal memuat. Ketuk di sini untuk coba lagi.'; }); };
+  ambilEmail(); $('sE').onclick = function () { if (/^Gagal/.test($('sE').textContent)) ambilEmail(); };
+  $('cpE').onclick = function () { var t = $('sE').textContent; if (t.indexOf('@') < 0) return ambilEmail(); salinTeks(t, 'Email disalin'); };
   $('dB').onclick = function () { showLanding(); };
+  /* status kode lisensi langsung terlihat, tidak menunggu formulir selesai diisi */
+  var cekNo = 0, cekTerakhir = '';
+  function hasilCek(r) {
+    var b = $('dLi'); if (!b) return;
+    if (r.status === 'siap') {
+      b.innerHTML = '<span class="up"><b>\u2713 Kode lisensi siap dipakai.</b></span>';
+      if (r.template) $('dT1').innerHTML = 'Buka template, lalu tekan <b>Buat salinan</b>:<br><a class="btn g s" style="margin:6px 0 2px;text-decoration:none" target="_blank" rel="noopener" href="' + esc(r.template) + '">Buka template</a>';
+    } else if (r.status === 'terpakai') {
+      b.innerHTML = '<div class="steps" style="margin:0"><b>Kode ini sudah terdaftar untuk ' + esc(r.nama || r.toko) + '.</b><br>Kode usahanya: <b>' + esc(r.toko) + '</b>. Tidak perlu mendaftar lagi, langsung masuk saja.<br><button type="button" class="btn s" id="dMs" style="margin-top:8px">Masuk ke usaha ini</button></div>';
+      $('dMs').onclick = function () { pakaiToko(r.toko); V.infoMasuk = 'Masuk dengan email dan kata sandi yang kamu buat saat mendaftar.'; layarMuat(); boot(); };
+    } else b.innerHTML = '<span class="down">' + (r.status === 'tidak_ada' ? 'Kode ini tidak ditemukan. Cek lagi huruf dan angkanya, atau salin dari email pembelian.' : 'Kode ini sudah tidak berlaku. Hubungi penjual aplikasi.') + '</span>';
+  }
+  function cekLis() {
+    var l = lisDari($('dL').value); if (l === cekTerakhir) return; cekTerakhir = l; $('dLi').innerHTML = ''; if (!l) return;
+    var no = ++cekNo; $('dLi').innerHTML = '<span class="muted">Mengecek kode...</span>';
+    callBg('cekLisensi', { lisensi: l }).then(function (r) { if (no === cekNo) hasilCek(r); }, function () { if (no === cekNo && $('dLi')) $('dLi').innerHTML = ''; });
+  }
+  $('dL').addEventListener('input', cekLis); if (info) { cekTerakhir = lisDari(lisAwal); hasilCek(info); } else cekLis();
   var zonaPilih = '';
-  [].forEach.call(document.querySelectorAll('#dZ [data-z]'), function (b) { b.onclick = function () { zonaPilih = b.dataset.z; [].forEach.call(document.querySelectorAll('#dZ [data-z]'), function (x) { x.classList.toggle('on', x === b); }); }; });
+  function simpanDraf() { var d = { zona: zonaPilih }; ['dL', 'dS', 'dN', 'dO', 'dE'].forEach(function (k) { d[k] = $(k).value; }); store('ka_draf', JSON.stringify(d)); }
+  ['dS', 'dN', 'dO', 'dE'].forEach(function (k) { if (draf[k]) $(k).value = draf[k]; }); ['dL', 'dS', 'dN', 'dO', 'dE'].forEach(function (k) { $(k).addEventListener('input', simpanDraf); });
+  [].forEach.call(document.querySelectorAll('#dZ [data-z]'), function (b) { b.onclick = function () { zonaPilih = b.dataset.z; simpanDraf(); $('dM').textContent = ''; [].forEach.call(document.querySelectorAll('#dZ [data-z]'), function (x) { x.classList.toggle('on', x === b); }); }; });
+  if (draf.zona) { var zb = document.querySelector('#dZ [data-z="' + draf.zona + '"]'); if (zb) zb.onclick(); }
+  function kurang(id, m) { $('dM').textContent = m; toast(m); var el = $(id); el.scrollIntoView({ block: 'center' }); if (el.tagName === 'INPUT') { el.style.borderColor = 'var(--bad)'; el.addEventListener('input', function () { el.style.borderColor = ''; $('dM').textContent = ''; }, { once: true }); el.focus({ preventScroll: true }); } }
   $('dG').onclick = function () {
-    var b = this; if (!zonaPilih) { $('dM').textContent = 'Pilih zona waktu usaha dulu (WIB, WITA, atau WIT).'; return; } $('dM').textContent = 'Memeriksa spreadsheet & lisensi...';
-    busy(b, call('daftar', { lisensi: $('dL').value, sheet: $('dS').value, nama_usaha: $('dN').value, nama: $('dO').value, email: $('dE').value, password: $('dP').value, zona: zonaPilih })).then(function (r) {
-      TOKO = r.toko; TOKEN = r.token; store('ka_toko', TOKO); store('ka_token', TOKEN);
-      L.innerHTML = '<div class="lg"><div class="appic">\u2705</div><h2>Usaha terdaftar</h2><p>Kode usaha kamu:</p><div class="kodeu">' + esc(r.toko) + '</div><p class="muted" style="font-size:13px">Link untuk karyawan (kirim lewat WhatsApp):</p><div class="mail"><code style="font-size:12px">' + esc(appLink(r.toko)) + '</code><button class="btn g s" id="cpL">Salin</button></div><button class="btn paybtn" id="gM">Mulai pakai</button></div>';
-      $('cpL').onclick = function () { try { navigator.clipboard.writeText(appLink(r.toko)); toast('Link disalin'); } catch (e) {} };
-      $('gM').onclick = function () { L.innerHTML = ''; $('loading').style.display = 'flex'; boot(); };
-    }).catch(function (e) { $('dM').textContent = e.message; });
+    var b = this, lis = lisDari($('dL').value), email = bersihEmail($('dE').value);
+    if (!lis) return kurang('dL', 'Kode lisensi harus seperti KSR-AB12-CD34. Salin persis dari email pembelian.');
+    if (!/\/d\/[A-Za-z0-9_-]{20,}/.test($('dS').value)) return kurang('dS', 'Tempel link spreadsheet salinanmu (diawali https://docs.google.com/spreadsheets/d/...).');
+    if (!$('dN').value.trim()) return kurang('dN', 'Isi nama usaha.');
+    if (!zonaPilih) return kurang('dZ', 'Pilih zona waktu usaha dulu (WIB, WITA, atau WIT).');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return kurang('dE', 'Format email pemilik belum benar.');
+    if ($('dP').value.length < 6) return kurang('dP', 'Kata sandi minimal 6 karakter.');
+    var data = { lisensi: lis, sheet: $('dS').value.trim(), nama_usaha: $('dN').value.trim(), nama: $('dO').value.trim(), email: email, password: $('dP').value, zona: zonaPilih };
+    $('dM').textContent = ''; var tg = layarTunggu('Menyiapkan spreadsheet usahamu');
+    function kirim(n) {
+      return callBg('daftar', data).catch(function (e) {
+        // Server tetap bekerja walau sinyal di HP putus. Kirim ulang aman: server mengenali pendaftaran yang sama.
+        if (n < 3 && /SINYAL|SIBUK|sibuk|ramai/i.test(e.message)) { tg.teks('Sinyal terputus, menyambung lagi (' + (n + 1) + '/3)'); return sleep(6000).then(function () { return kirim(n + 1); }); }
+        throw e;
+      });
+    }
+    busy(b, kirim(0)).then(function (r) {
+      tg.selesai(); store('ka_draf', null); pakaiToko(r.toko); simpanToken(r.token); tandaiAlamat(); window.scrollTo(0, 0);
+      var link = appLink(r.toko);
+      L.innerHTML = '<div class="lg"><div class="appic">\u2705</div><h2>Usaha terdaftar</h2><p style="margin:6px 0 0">Kode usaha kamu:</p><div class="kodeu">' + esc(r.toko) + '</div><p class="muted" style="font-size:13px;line-height:1.5">Simpan kode ini.' + (r.mailed ? ' Kode dan link masuk juga dikirim ke <b>' + esc(email) + '</b>.' : '') + '</p><p class="muted" style="font-size:13px;margin-bottom:0">Link masuk untuk kamu dan karyawan:</p><div class="mail"><code style="font-size:12px">' + esc(link) + '</code><button class="btn g s" id="cpL">Salin</button></div><a class="btn g" style="width:100%;justify-content:center;margin-top:6px;text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent('Link kasir ' + data.nama_usaha + ': ' + link + '\nKode usaha: ' + r.toko) + '">Kirim lewat WhatsApp</a><button class="btn paybtn" id="gM">Mulai pakai</button></div>';
+      $('cpL').onclick = function () { salinTeks(link, 'Link disalin'); };
+      $('gM').onclick = function () { L.innerHTML = ''; layarMuat(); boot(); };
+    }).catch(function (e) {
+      tg.selesai(); if (!$('dM')) return;
+      var m = /SINYAL|SIBUK|sibuk|ramai/i.test(e.message) ? 'Internet terputus. Tekan Daftarkan sekali lagi, usahamu tidak akan terdaftar dua kali.' : e.message;
+      $('dM').textContent = m; toast(m);
+      if (/sudah dipakai|sudah terdaftar/i.test(e.message)) callBg('cekLisensi', { lisensi: lis }).then(function (r) { if (r.status === 'terpakai' && $('dLi')) { hasilCek(r); $('dLi').scrollIntoView({ block: 'center' }); } }, function () {});
+      else if (/lisensi/i.test(e.message)) kurang('dL', m); else if (/spreadsheet|template/i.test(e.message)) kurang('dS', m);
+    });
   };
+}
+/* Bantuan masuk */
+function bantuMasuk() {
+  var usaha = (S.pub || {}).nama_usaha || '';
+  modal('Tidak bisa masuk?', '<div style="line-height:1.6;text-align:left"><p style="margin:0 0 10px"><b>Kamu karyawan:</b> minta pemilik membuka <b>Akun & Akses</b>, pilih namamu, lalu isi kata sandi baru.</p><p style="margin:0 0 10px"><b>Kamu pemilik:</b> email yang dipakai adalah email yang kamu isi saat mendaftar. Kalau lupa kata sandi, minta kata sandi sementara lewat WhatsApp.</p><p style="margin:0 0 14px"><b>Usahanya salah?</b> Tutup jendela ini, lalu tekan "Ganti kode usaha".</p></div><a class="btn" style="text-decoration:none;justify-content:center" target="_blank" rel="noopener" href="' + waPenjual('Halo, saya lupa kata sandi pemilik di Kasir App.\nNama usaha: ' + usaha + '\nKode usaha: ' + TOKO + '\nEmail pemilik: ') + '">Minta reset lewat WhatsApp</a>');
 }
 function refresh() {
   return call('bootstrap').then(function (d) {
@@ -982,22 +1118,26 @@ function refresh() {
 function hideLoad() { $('loading').style.display = 'none'; }
 function showLogin() {
   hideLoad(); $('app').style.display = 'none'; var L = $('login'); L.style.display = 'flex';
-  var pi = S.pub || {};
-  L.innerHTML = '<div class="lg">' + (pi.logo ? '<img src="' + pi.logo + '" alt="Logo">' : '<img class="brand" src="logo.png" alt="Temani Rintis">') + '<h2>' + esc(pi.nama_usaha || 'Kasir App') + '</h2><p class="muted" style="margin:0 0 18px">Masuk dengan email yang didaftarkan pemilik</p>' +
+  var pi = S.pub || {}, info = V.infoMasuk || ''; V.infoMasuk = '';
+  L.innerHTML = '<div class="lg">' + (pi.logo ? '<img src="' + pi.logo + '" alt="Logo">' : '<img class="brand" src="logo.png" alt="Temani Rintis">') + '<h2>' + esc(pi.nama_usaha || 'Kasir App') + '</h2><p class="muted" style="margin:0 0 18px">Masuk dengan email yang didaftarkan pemilik</p>' + (MODE === 'live' ? hintBrowser() : '') + (info ? '<div class="steps" style="text-align:left">' + esc(info) + '</div>' : '') +
     '<div style="text-align:left"><label class="f">Email</label><input class="in" id="lgE" type="email" autocomplete="username" placeholder="nama@gmail.com"><div style="height:10px"></div><label class="f">Kata sandi</label><input class="in" id="lgP" type="password" autocomplete="current-password" placeholder="Kata sandi"></div>' +
     '<button class="btn paybtn" id="lgB">Masuk</button><p class="muted" id="lgM" style="min-height:20px;margin:10px 0 0"></p>' +
-    (MODE === 'live' ? '<button class="lnk" id="gT">Bukan usaha ini? Ganti kode usaha</button>' : '<button class="lnk" id="xD">Keluar dari demo</button>') + (MODE === 'demo' ? '<div class="muted" style="font-size:12px;text-align:left;background:var(--bg);padding:10px 12px;border-radius:12px;margin-top:6px"><b>Akun demo</b><br>Pemilik: owner@bakso.demo / 1234<br>Kasir: rina@bakso.demo / 0000<br>Head Bar: dodi@bakso.demo / 0000<br>Marketing: sari@bakso.demo / 0000</div>' : '') + '</div>';
+    (MODE === 'live' ? '<button class="lnk" id="gB">Lupa kata sandi?</button><br><button class="lnk" id="gT">Bukan usaha ini? Ganti kode usaha</button>' : '<button class="lnk" id="xD">Keluar dari demo</button>') + (MODE === 'demo' ? '<div class="muted" style="font-size:12px;text-align:left;background:var(--bg);padding:10px 12px;border-radius:12px;margin-top:6px"><b>Akun demo</b><br>Pemilik: owner@bakso.demo / 1234<br>Kasir: rina@bakso.demo / 0000<br>Head Bar: dodi@bakso.demo / 0000<br>Marketing: sari@bakso.demo / 0000</div>' : '') + '</div>';
+  var sibuk = false, pesan = function (m) { sibuk = false; if ($('lgB')) { $('lgB').disabled = false; $('lgM').textContent = m; } };
   var go = function () {
-    $('lgM').textContent = 'Memeriksa...';
-    call('login', { email: $('lgE').value, password: $('lgP').value }).then(function (r) {
-      TOKEN = r.token; store('ka_token', TOKEN);
-      return refresh().then(function () { L.style.display = 'none'; showApp(); });
-    }).catch(function (e) { $('lgM').textContent = e.message; });
+    if (sibuk) return; var em = bersihEmail($('lgE').value), pw = $('lgP').value;
+    if (!em || !pw) return pesan('Isi email dan kata sandi dulu.');
+    if (em.indexOf('@') < 1) return pesan('Isi alamat email lengkap, misalnya nama@gmail.com. Kode lisensi dan kode usaha tidak dipakai di sini.');
+    sibuk = true; $('lgB').disabled = true; $('lgM').textContent = 'Memeriksa...';
+    call('login', { email: em, password: pw }).then(function (r) {
+      simpanToken(r.token); V.pwAwal = pw;
+      return refresh().then(function () { if (!S.me.mustChange) V.pwAwal = ''; L.style.display = 'none'; showApp(); });
+    }).catch(function (e) { pesan(pesanMasuk(e)); });
   };
-  $('lgB').onclick = go; if ($('gT')) $('gT').onclick = gantiUsaha; if ($('xD')) $('xD').onclick = function () { store('ka_mode', null); store('ka_token', null); location.href = location.pathname; }; $('lgP').onkeydown = function (e) { if (e.key === 'Enter') go(); };
+  $('lgB').onclick = go; if ($('gT')) $('gT').onclick = gantiUsaha; if ($('gB')) $('gB').onclick = bantuMasuk; if ($('xD')) $('xD').onclick = function () { store('ka_mode', null); store('ka_token', null); location.href = location.pathname; }; $('lgP').onkeydown = function (e) { if (e.key === 'Enter') go(); };
   setTimeout(function () { try { $('lgE').focus(); } catch (e) {} }, 50);
 }
-function logout() { var n = MODE === 'live' ? antre().length : 0; if (n && !(S.me && S.me.owner)) { panelAntre(); return toast('Ada ' + n + ' data belum terkirim. Tunggu sampai terkirim baru keluar.'); } store('ka_token', null); TOKEN = ''; S = { pub: S.pub }; showLogin(); }
+function logout() { var n = MODE === 'live' ? antre().length : 0; if (n && !(S.me && S.me.owner)) { panelAntre(); return toast('Ada ' + n + ' data belum terkirim. Tunggu sampai terkirim baru keluar.'); } simpanToken(''); S = { pub: S.pub }; showLogin(); }
 function showApp() {
   hideLoad();
   if (S.me && S.me.mustChange) return wajibGanti();
@@ -1006,10 +1146,12 @@ function showApp() {
 }
 function wajibGanti() {
   $('app').style.display = 'none'; var L = $('login'); L.style.display = 'flex';
-  L.innerHTML = '<div class="lg"><h2>Buat kata sandi baru</h2><p class="muted">Halo ' + esc(S.me.nama) + ', kata sandi awal dibuat oleh pemilik. Ganti dengan kata sandi milikmu sendiri (min. 6 karakter).</p><div style="text-align:left"><label class="f">Kata sandi awal</label><input class="in" id="wO" type="password"><div style="height:10px"></div><label class="f">Kata sandi baru</label><input class="in" id="wN" type="password" autocomplete="new-password"><div style="height:10px"></div><label class="f">Ulangi kata sandi baru</label><input class="in" id="wN2" type="password"></div><button class="btn paybtn" id="wG">Simpan & masuk</button><p class="muted" id="wM"></p></div>';
+  L.innerHTML = '<div class="lg"><h2>Buat kata sandi baru</h2><p class="muted">Halo ' + esc(S.me.nama) + ', kata sandi awal dibuat oleh pemilik. Ganti dengan kata sandi milikmu sendiri (min. 6 karakter).</p><div style="text-align:left"><div' + (V.pwAwal ? ' style="display:none"' : '') + '><label class="f">Kata sandi awal</label><input class="in" id="wO" type="password"><div style="height:10px"></div></div><label class="f">Kata sandi baru</label><input class="in" id="wN" type="password" autocomplete="new-password"><div style="height:10px"></div><label class="f">Ulangi kata sandi baru</label><input class="in" id="wN2" type="password"></div><button class="btn paybtn" id="wG">Simpan & masuk</button><p class="muted" id="wM"></p></div>';
+  if (V.pwAwal) $('wO').value = V.pwAwal;
   $('wG').onclick = function () {
+    if ($('wN').value.length < 6) return ($('wM').textContent = 'Kata sandi baru minimal 6 karakter.');
     if ($('wN').value !== $('wN2').value) return ($('wM').textContent = 'Kata sandi baru tidak sama.');
-    busy(this, call('changePw', { old: $('wO').value, baru: $('wN').value })).then(function () { return refresh(); }).then(function () { toast('Kata sandi tersimpan'); showApp(); }).catch(function (e) { $('wM').textContent = e.message; });
+    busy(this, call('changePw', { old: $('wO').value, baru: $('wN').value })).then(function () { V.pwAwal = ''; return refresh(); }).then(function () { toast('Kata sandi tersimpan'); showApp(); }).catch(function (e) { $('wM').textContent = e.message; });
   };
 }
 
@@ -1080,7 +1222,7 @@ function undoFn(inv) {
 }
 function saveSteps(steps, btn, msg) {
   var inv = []; steps.forEach(function (st) { var i = inverseOf(st[0], st[1]); if (i && inv) inv = inv.concat(i); else inv = null; });
-  return busy(btn, runSteps(steps).then(function (r) { return refresh().then(function () { render(); toast(msg || 'Tersimpan', undoFn(inv)); return r; }); }).catch(function (e) { toast(e.message); throw e; }));
+  return busy(btn, runSteps(steps).then(function (r) { return refresh().then(function () { render(); toast(msg || 'Tersimpan', undoFn(inv)); return r; }, function () { toast('Sudah tersimpan. Internet lambat, tampilan diperbarui saat halaman dimuat ulang.'); return r; }); }).catch(function (e) { toast(e.message); throw e; }));
 }
 function save(action, payload, btn, msg) { return saveSteps([[action, payload]], btn, msg); }
 function head(title, sub, acts) { return '<div class="top"><div><h1>' + title + '</h1>' + (sub ? '<p>' + sub + '</p>' : '') + '</div><div class="acts">' + (acts || '') + '</div></div>'; }
@@ -1178,7 +1320,7 @@ function tutupShift() {
     store('ka_modal', String(r.md));
     var row = '<tr><td>Modal awal</td><td align="right">' + rp(r.md) + '</td></tr><tr><td>Seharusnya di laci</td><td align="right">' + rp(r.seh) + '</td></tr><tr><td>Uang di laci</td><td align="right">' + rp(r.lc) + '</td></tr><tr><td><b>Selisih</b></td><td align="right"><b style="color:' + (r.df === 0 ? '#1E8A4C' : '#C0392B') + '">' + (r.df === 0 ? 'Pas' : (r.df > 0 ? '+' : '-') + rp(Math.abs(r.df))) + '</b></td></tr>';
     var html2 = html.replace('</table><h3>Item terjual</h3>', row + '</table><h3>Item terjual</h3>');
-    var pS = { tanggal: T, html: html2, selisih: r.df, transaksi: mine.length, total: tot, tunai: tunai, modal: r.md, laci: r.lc };
+    var pS = { id: uid('sh'), tanggal: T, html: html2, selisih: r.df, transaksi: mine.length, total: tot, tunai: tunai, modal: r.md, laci: r.lc };
     var offS = function () { masukAntre('tutupShift', pS); closeModal(); toast((r.df === 0 ? 'Laci pas. ' : 'Selisih ' + rp(r.df) + ' dicatat. ') + 'Offline: rekap terkirim otomatis saat internet kembali.'); };
     if (!adaInternet()) return offS();
     var sent = false;
@@ -1801,7 +1943,7 @@ VIEWS.marketing = function () {
   } else if (tab === 'akt') {
     h += '<div class="card"><h3>Aktivitas marketing (endorse, iklan, broadcast, komunitas, offline)</h3><div class="tw"><table><tr><th>Tanggal</th><th>Kanal</th><th>Nama / akun</th><th>Kode promo</th><th class="r">Biaya</th><th class="r">Views</th><th class="r">Klik</th><th class="r">Pembeli</th><th class="r">Biaya/pembeli</th><th class="r">Omzet</th><th>Penilaian</th><th></th></tr>' +
       (mp.acts.map(function (a) { return '<tr><td>' + fdate(a.tanggal) + '</td><td>' + esc(kanalName(a.kanal)) + '</td><td><b>' + esc(a.nama) + '</b><br><small class="muted">' + esc(a.platform || '') + (a.catatan ? ' \u00b7 ' + esc(a.catatan) : '') + '</small></td><td>' + (a.kode ? '<span class="pill">' + esc(a.kode) + '</span>' : '-') + '</td><td class="r">' + rp(a.biaya) + '</td><td class="r">' + fmtNum(a.views) + '</td><td class="r">' + fmtNum(a.klik) + '</td><td class="r"><b>' + a.tc + '</b></td><td class="r">' + (a.cac ? rp(a.cac) : '-') + '</td><td class="r">' + rp(a.omzetT) + '</td><td>' + V2(a.verdict) + '</td><td><button class="btn g s" data-ea="' + a.id + '">Ubah</button></td></tr>'; }).join('') || '<tr><td colspan="12" class="empty">Belum ada aktivitas di bulan ini</td></tr>') + '</table></div></div><div style="height:14px"></div>';
-    h += '<div class="card"><h3>Kode promo<button class="btn s" id="kpAdd">+ Kode</button></h3><p class="muted" style="margin-top:0">Kasir memilih kode ini di kolom "Tahu dari mana?". Satu kode untuk satu KOL / iklan supaya hasilnya terukur sendiri-sendiri.</p><div class="tw"><table><tr><th>Kode</th><th>Kanal</th><th>Keterangan</th><th>Status</th><th></th></tr>' + (S.KodePromo || []).map(function (k) { return '<tr><td><b>' + esc(k.kode) + '</b></td><td>' + esc(kanalName(k.kanal)) + '</td><td>' + esc(k.ket) + '</td><td>' + (isT(k.aktif) ? '<span class="pill ok">Aktif</span>' : '<span class="pill mut">Nonaktif</span>') + '</td><td><button class="btn g s" data-ek="' + esc(k.kode) + '">Ubah</button></td></tr>'; }).join('') + '</table></div></div>';
+    h += '<div class="card"><h3>Kode promo<button class="btn s" id="kpAdd">+ Kode</button></h3><p class="muted" style="margin-top:0">Kasir mengetuk kode ini di layar Kasir, di bagian "Pembeli sebut kode promo?". Satu kode untuk satu KOL / iklan supaya hasilnya terukur sendiri-sendiri.</p><div class="tw"><table><tr><th>Kode</th><th>Kanal</th><th>Keterangan</th><th>Status</th><th></th></tr>' + (S.KodePromo || []).map(function (k) { return '<tr><td><b>' + esc(k.kode) + '</b></td><td>' + esc(kanalName(k.kanal)) + '</td><td>' + esc(k.ket) + '</td><td>' + (isT(k.aktif) ? '<span class="pill ok">Aktif</span>' : '<span class="pill mut">Nonaktif</span>') + '</td><td><button class="btn g s" data-ek="' + esc(k.kode) + '">Ubah</button></td></tr>'; }).join('') + '</table></div></div>';
   } else if (tab === 'org') {
     var o = (S.Organik || []).filter(function (x) { return x.bulan === V.ym; })[0] || { bulan: V.ym };
     h += '<div class="card"><h3>Konten organik & Google Maps \u00b7 ' + ymLabel(V.ym) + '</h3><div class="fg"><div><label class="f">Jumlah konten Reels/TikTok</label><input class="in" id="oK" type="number" value="' + (o.konten || '') + '"></div><div><label class="f">Total views organik</label><input class="in" id="oV" data-money value="' + (o.views ? fmtNum(o.views) : '') + '"></div><div><label class="f">Pertambahan followers</label><input class="in" id="oF" data-money value="' + (o.followers ? fmtNum(o.followers) : '') + '"></div><div><label class="f">Ulasan Google Maps baru</label><input class="in" id="oU" type="number" value="' + (o.ulasan || '') + '"></div><div><label class="f">Rating rata-rata Maps</label><input class="in" id="oR" type="number" step="0.1" max="5" value="' + (o.rating || '') + '"></div></div><div class="acts" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="oSv">Simpan</button></div></div><div style="height:14px"></div>';
@@ -1926,7 +2068,7 @@ AFTER.akun = function () {
 function editAkun(email) {
   var a = email ? (S.Akun || []).filter(function (x) { return x.email === email; })[0] : { email: '', nama: '', jabatan: 'Kasir', akses: S.jabatan ? S.jabatan.Kasir : JABATAN.Kasir, aktif: 'TRUE' };
   var jab = S.jabatan || JABATAN, ak = String(a.akses || '').split(',');
-  modal(email ? 'Ubah akun' : 'Akun karyawan baru', '<div class="fg"><div><label class="f">Nama</label><input class="in" id="uN" value="' + esc(a.nama) + '"></div><div><label class="f">Email (Gmail karyawan)</label><input class="in" id="uE" type="email" value="' + esc(a.email) + '"' + (email ? ' disabled' : '') + '></div><div><label class="f">Jabatan</label><input class="in" id="uJ" value="' + esc(a.jabatan) + '" list="jl"><datalist id="jl">' + Object.keys(jab).map(function (j) { return '<option value="' + esc(j) + '">'; }).join('') + '</datalist></div><div><label class="f">' + (email ? 'Kata sandi baru (kosongkan jika tidak diganti)' : 'Kata sandi awal') + '</label><input class="in" id="uP" type="text" placeholder="min. 4 karakter"></div></div>' +
+  modal(email ? 'Ubah akun' : 'Akun karyawan baru', '<div class="fg"><div><label class="f">Nama</label><input class="in" id="uN" value="' + esc(a.nama) + '"></div><div><label class="f">Email (Gmail karyawan)</label><input class="in" id="uE" type="email" value="' + esc(a.email) + '"' + (email ? ' disabled' : '') + '></div><div><label class="f">Jabatan</label><input class="in" id="uJ" value="' + esc(a.jabatan) + '" list="jl"><datalist id="jl">' + Object.keys(jab).map(function (j) { return '<option value="' + esc(j) + '">'; }).join('') + '</datalist></div><div><label class="f">' + (email ? 'Kata sandi baru (kosongkan jika tidak diganti)' : 'Kata sandi awal') + '</label><input class="in" id="uP" type="text" placeholder="min. 6 karakter"></div></div>' +
     '<p class="f" style="margin:14px 0 6px">Pilih jabatan cepat</p><div class="seg">' + Object.keys(jab).filter(function (j) { return j !== 'Pemilik'; }).map(function (j) { return '<button data-jb="' + esc(j) + '">' + esc(j) + '</button>'; }).join('') + '</div>' +
     '<p class="f" style="margin:14px 0 0">Menu yang boleh dibuka</p>' + MENUS.map(function (m) { return '<div class="tg"><span>' + esc(MENU_LABEL[m]) + '</span><label class="sw"><input type="checkbox" class="uA" value="' + m + '"' + (a.jabatan === 'Pemilik' || ak.indexOf(m) >= 0 ? ' checked' : '') + '><span></span></label></div>'; }).join('') +
     '<div class="tg"><span><b>Akun aktif</b></span><label class="sw"><input type="checkbox" id="uOn"' + (a.aktif === 'FALSE' ? '' : ' checked') + '><span></span></label></div><div class="acts" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="uSv">Simpan akun</button></div>', true);
@@ -1978,7 +2120,7 @@ AFTER.pengaturan = function () {
   var img = new Image(); img.onload = function () { sw(extractColors(img).concat([chosen]).filter(function (x, i, a) { return a.map(function (y) { return y.toUpperCase(); }).indexOf(x.toUpperCase()) === i; })); }; if (s.logo) img.src = s.logo; else sw([chosen]);
   $('sCol').oninput = function () { chosen = this.value.toUpperCase(); applyTheme(chosen); };
   $('lgF').onchange = function () { var f = this.files[0]; if (!f) return; resizeLogo(f, function (data, cols) { newLogo = data; $('lgPrev').src = data; if (cols.length) { chosen = cols[0]; $('sCol').value = chosen; applyTheme(chosen); } sw(cols.length ? cols : [chosen]); toast('Logo siap. Klik Simpan semua.'); }); };
-  if ($('cpL2')) $('cpL2').onclick = function () { try { navigator.clipboard.writeText(appLink(S.me.toko || TOKO)); toast('Link disalin'); } catch (e) { toast(appLink()); } };
+  if ($('cpL2')) $('cpL2').onclick = function () { salinTeks(appLink(S.me.toko || TOKO), 'Link disalin'); };
   $('sPinS').onclick = function () { var v = $('sPin').value.trim(); if (!/^\d{4,6}$/.test(v)) return toast('PIN harus 4-6 angka.'); var b = this; busy(b, call('setSettings', { pin_izin: v })).then(function () { return refresh(); }).then(function () { render(); toast('PIN izin disimpan'); }).catch(function (e) { toast(e.message); }); };
   if ($('dIsi')) $('dIsi').onclick = function () { confirmBox('Isi data contoh?', 'Menu, bahan, stok, transaksi, dan data marketing akan DIGANTI dengan contoh Bakso Bakar. Akun & pengaturanmu tetap.', 'Isi contoh', function () { toast('Mengisi data contoh...'); var d = genDemo(); delete d.Akun; delete d.settings.logo; delete d.settings.nama_usaha; delete d.settings.warna; delete d.settings.pin_raw; delete d.settings.kunci_habis; delete d.settings.kode_usaha; call('importAll', d).then(function () { return refresh(); }).then(function () { render(); toast('Data contoh terisi'); }).catch(function (e) { toast(e.message); }); }, true); };
   if ($('dKos')) $('dKos').onclick = function () { modal('Kosongkan semua data?', '<p>Semua menu, bahan, stok, transaksi, kas, dan data marketing akan dihapus dari spreadsheet. Ini <b>tidak bisa diurungkan</b> dari aplikasi (masih bisa dipulihkan lewat File \u2192 Histori versi di Google Sheets).</p><label class="f">Ketik HAPUS untuk lanjut</label><input class="in" id="kH"><div class="acts" style="justify-content:flex-end;margin-top:12px"><button class="btn g" id="kN">Batal</button><button class="btn d" id="kY">Kosongkan</button></div>'); $('kN').onclick = closeModal; $('kY').onclick = function () { if ($('kH').value.trim().toUpperCase() !== 'HAPUS') return toast('Ketik HAPUS dulu.'); busy(this, call('resetData', {})).then(function () { return refresh(); }).then(function () { closeModal(); render(); toast('Data dikosongkan'); }).catch(function (e) { toast(e.message); }); }; };
