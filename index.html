@@ -321,7 +321,8 @@ button.plr{cursor:pointer}
    API_URL: link Aplikasi Web Apps Script (berakhiran /exec) yang di-deploy pemilik aplikasi SEKALI.
    Kosong / belum diganti = aplikasi berjalan sebagai DEMO di HP ini saja. */
 var API_URL = 'https://script.google.com/macros/s/AKfycbyZDFcnsq1laM049I8jCKxIwOV1rgIJ_spHS4MjDBJDZAQXAxNYzPk1J8zNtD7fnqg/exec';
-var APP_VERSI = 'KA-V3.1';
+var APP_VERSI = 'KA-V3.2';
+var VERSI_KABAR = 'KA-V3.1'; // kartu "Yang baru" di Beranda hanya muncul lagi kalau isi kartunya diganti
 var Q = (function () { var o = {}; String(location.search || '').replace(/^\?/, '').split('&').forEach(function (kv) { if (!kv) return; var p = kv.split('='); o[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || ''); }); return o; })();
 
 /* ================= UTIL ================= */
@@ -419,13 +420,33 @@ function batasWaktu(a) {
   if ((a === 'publicInfo' || a === 'bootstrap') && TOKEN && store('ka_cache_' + TOKO)) return 25000; // ada data cadangan di HP
   return 120000;
 }
+/* Kalau spreadsheet usaha belum dibagikan, Google memutus jawaban server. Alasannya dititipkan server, jadi ditanyakan sekali lagi sebelum menyalahkan internet. */
+var TANYA_KABAR = /^(daftar|publicInfo|login|bootstrap)$/;
+function tanyaKabar(rid) {
+  if (navigator.onLine === false) return Promise.resolve(null);
+  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, t = ctl ? setTimeout(function () { ctl.abort(); }, 15000) : 0;
+  return fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'kabar', payload: { rid: rid } }), signal: ctl ? ctl.signal : undefined }).then(function (r) { return r.json(); }).then(function (r) { clearTimeout(t); return r && r.ok && r.data || null; }).catch(function () { clearTimeout(t); return null; });
+}
+/* Gangguan sementara (boleh dicoba lagi), bukan penolakan. Dicocokkan ketat supaya usaha yang namanya mengandung kata "ramai" tidak ikut terbaca. */
+function galatSinyal(m) { return /^(SINYAL|SIBUK)\b|server (google )?sedang (sibuk|ramai)/i.test(String(m)); }
+/* Akses ke spreadsheet usaha dicabut atau diturunkan. Jualan tetap jalan memakai data di HP, dan alasannya ditampilkan. */
+function galatAkses(m) { return /^Spreadsheet usaha .*(tidak bisa dibuka|belum boleh diisi)/i.test(String(m)); }
 function call(action, payload, _try) {
   if (!_try && !BG_CALL) { loadOn(); var pr = call(action, payload, -1); pr.then(loadOff, loadOff); return pr; }
   _try = _try > 0 ? _try : 0; if (action !== 'bootstrap') SEGAR.ubah++;
   if (MODE === 'demo') return new Promise(function (res, rej) { setTimeout(function () { try { res(JSON.parse(JSON.stringify(MOCK.api(action, payload || {}, TOKEN)))); } catch (e) { rej(e); } }, 0); });
   var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tmo = ctl ? setTimeout(function () { ctl.abort(); }, batasWaktu(action)) : 0;
-  return fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, payload: payload || {}, token: TOKEN, toko: TOKO }), signal: ctl ? ctl.signal : undefined })
-    .then(function (r) { clearTimeout(tmo); NET.down = false; return r.text().then(function (tx) { try { return JSON.parse(tx); } catch (e) { return { ok: false, msg: 'SIBUK: Server Google sedang sibuk.' }; } }); }, function () { clearTimeout(tmo); NET.down = true; setTimeout(updNet, 0); throw new Error((ctl && ctl.signal.aborted ? 'SINYAL: Server lama menjawab. ' : 'SINYAL: Koneksi terputus. ') + (/^(bootstrap|trxRange|publicInfo|login|cekLisensi|ping|changePw)$/.test(action) ? 'Periksa internet, lalu coba lagi.' : 'Periksa internet, lalu ulangi. Datanya tidak akan dobel.')); })
+  var rid = uid('r') + Math.random().toString(36).slice(2, 10), tanya = TANYA_KABAR.test(action);
+  return fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, payload: payload || {}, token: TOKEN, toko: TOKO, rid: rid }), signal: ctl ? ctl.signal : undefined }).then(function (r) { return r.text(); })
+    .then(function (tx) {
+      clearTimeout(tmo); NET.down = false;
+      try { return JSON.parse(tx); } catch (e) { var sibuk = { ok: false, msg: 'SIBUK: Server Google sedang sibuk.' }; return tanya ? tanyaKabar(rid).then(function (k) { return k || sibuk; }) : sibuk; }
+    }, function () {
+      clearTimeout(tmo); var lama = ctl && ctl.signal.aborted;
+      var putus = function () { NET.down = true; setTimeout(updNet, 0); throw new Error((lama ? 'SINYAL: Server lama menjawab. ' : 'SINYAL: Koneksi terputus. ') + (/^(bootstrap|trxRange|publicInfo|login|cekLisensi|ping|changePw)$/.test(action) ? 'Periksa internet, lalu coba lagi.' : 'Periksa internet, lalu ulangi. Datanya tidak akan dobel.')); };
+      if (!tanya || lama) return putus();
+      return tanyaKabar(rid).then(function (k) { if (!k) return putus(); NET.down = false; return k; });
+    })
     .then(function (r) {
       if (action !== 'bootstrap') SEGAR.ubah++; if (r && r.ok) return r.data;
       var msg = (r && r.msg) || 'Gagal';
@@ -474,7 +495,7 @@ function sinkron(diam) {
     if (i >= a.length) return Promise.resolve();
     var x = a[i];
     return callBg(x.act, x.p).then(function () { n++; simpanAntreList(antre().filter(function (y) { return !(y.act === x.act && y.t === x.t && (y.p.id || '') === (x.p.id || '')); })); return satu(i + 1); }, function (e) {
-      if (/^SINYAL|Sesi habis|SESSION|sedang sibuk|sedang ramai/.test(e.message)) throw e; // dicoba lagi otomatis
+      if (/^SINYAL|Sesi habis|SESSION|sedang sibuk|sedang ramai/.test(e.message) || galatAkses(e.message)) throw e; // dicoba lagi otomatis
       var all = antre(); all.forEach(function (y) { if (y.act === x.act && y.t === x.t) y.err = e.message; }); simpanAntreList(all); return satu(i + 1);
     });
   };
@@ -1139,7 +1160,8 @@ function boot() {
     });
     showLogin();
   }).catch(function (e) {
-    if (MODE === 'live' && /SINYAL|sibuk|ramai/i.test(e.message) && TOKEN && muatCache()) { showApp(); return toast('Internet belum tersambung: memakai data terakhir. Transaksi tetap bisa dicatat.'); }
+    var akses = galatAkses(e.message);
+    if (MODE === 'live' && (akses || galatSinyal(e.message)) && TOKEN && muatCache()) { if (akses) S.sebab = e.message; showApp(); return akses ? null : toast('Internet belum tersambung: memakai data terakhir. Transaksi tetap bisa dicatat.'); }
     if (MODE === 'live' && /tidak ditemukan|tidak berlaku/i.test(e.message)) { var kl = TOKO; simpanToken(''); store('ka_toko', null); TOKO = ''; return showLanding(e.message, kl); }
     hideLoad(); $('login').style.display = 'flex';
     $('login').innerHTML = '<div class="lg"><h2>Belum bisa terhubung</h2><p class="muted">' + esc(pesanMasuk(e)) + '</p><button class="btn paybtn" onclick="location.reload()">Coba lagi</button>' + (MODE === 'live' ? '<button class="lnk" id="gT">Ganti usaha</button>' : '') + '</div>';
@@ -1189,7 +1211,7 @@ function polaLis(x) {
   return m ? 'KSR-' + m[1] + '-' + m[2] : '';
 }
 function lisDari(x) { return polaLis(x) || polaLis('KSR-' + String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^KSR/, '')); } // untuk kolom yang pasti berisi kode lisensi
-function pesanMasuk(e) { return /SINYAL|SIBUK|sibuk|ramai/i.test(e.message) ? 'Internet lambat atau server sedang ramai. Periksa internet, lalu coba lagi.' : e.message; }
+function pesanMasuk(e) { return galatSinyal(e.message) ? 'Internet lambat atau server sedang ramai. Periksa internet, lalu coba lagi.' : e.message; }
 function bersihKode(x) { return String(x || '').toLowerCase().replace(/[\s\u200b-\u200d\ufeff*_~`"'\u201c\u201d\u2018\u2019<>()\[\],.;:!?]+/g, ''); }
 function bersihEmail(x) { return String(x || '').replace(/[\s\u200b-\u200d\ufeff]+/g, '').toLowerCase(); }
 function waPenjual(teks) { return 'https://wa.me/' + WA_PENJUAL + '?text=' + encodeURIComponent(teks); }
@@ -1226,7 +1248,7 @@ function bukaLisensi(lis) {
     if (r.status === 'terpakai') { pakaiToko(r.toko); V.infoMasuk = 'Kode lisensi ini milik ' + (r.nama || r.toko) + '. Masuk dengan email dan kata sandi yang kamu buat saat mendaftar.'; layarMuat(); return boot(); }
     throw new Error(r.status === 'tidak_ada' ? 'Kode lisensi ' + lis + ' tidak ditemukan. Salin persis dari email pembelian.' : 'Kode lisensi ' + lis + ' sudah tidak berlaku. Hubungi penjual aplikasi.');
   }, function (e) {
-    if (/SINYAL|SIBUK|sibuk|ramai/i.test(e.message)) throw e;
+    if (galatSinyal(e.message)) throw e;
     return showDaftar(lis); // server versi lama belum mengenal pengecekan ini
   });
 }
@@ -1307,7 +1329,7 @@ function showDaftar(lisAwal, info) {
     function kirim(n) {
       return callBg('daftar', data).catch(function (e) {
         // Server tetap bekerja walau sinyal di HP putus. Kirim ulang aman: server mengenali pendaftaran yang sama.
-        if (n < 3 && /SINYAL|SIBUK|sibuk|ramai/i.test(e.message)) { tg.teks('Sinyal terputus, menyambung lagi (' + (n + 1) + '/3)'); return sleep(6000).then(function () { return kirim(n + 1); }); }
+        if (n < 3 && galatSinyal(e.message)) { tg.teks('Sinyal terputus, menyambung lagi (' + (n + 1) + '/3)'); return sleep(6000).then(function () { return kirim(n + 1); }); }
         throw e;
       });
     }
@@ -1319,7 +1341,7 @@ function showDaftar(lisAwal, info) {
       $('gM').onclick = function () { L.innerHTML = ''; layarMuat(); boot(); };
     }).catch(function (e) {
       tg.selesai(); if (!$('dM')) return;
-      var m = /SINYAL|SIBUK|sibuk|ramai/i.test(e.message) ? 'Internet terputus. Tekan Daftarkan sekali lagi, usahamu tidak akan terdaftar dua kali.' : e.message;
+      var m = galatSinyal(e.message) ? 'Internet terputus. Tekan Daftarkan sekali lagi, usahamu tidak akan terdaftar dua kali.' : e.message;
       $('dM').textContent = m; toast(m);
       if (/sudah dipakai|sudah terdaftar/i.test(e.message)) callBg('cekLisensi', { lisensi: lis }).then(function (r) { if (r.status === 'terpakai' && $('dLi')) { hasilCek(r); $('dLi').scrollIntoView({ block: 'center' }); } }, function () {});
       else if (/lisensi/i.test(e.message)) kurang('dL', m); else if (/spreadsheet|template/i.test(e.message)) kurang('dS', m);
@@ -1422,9 +1444,9 @@ function render() {
   [].forEach.call(document.querySelectorAll('[data-v]'), function (b) { b.onclick = function () { if (b.dataset.v === '_more') return moreMenu(items.slice(5)); if (b.dataset.v === '_saya') return moreMenu([]); keMenu(b.dataset.v); }; });
   $('out').onclick = function () { jagaSetelan(logout); }; if ($('sgr')) $('sgr').onclick = function () { var b = this; jagaSetelan(function () { ambilTerbaru(b); }); };
   var fn = VIEWS[V.view] || VIEWS.beranda;
-  $('main').innerHTML = (S.offlineCache ? '<div class="warnbar"><b>Mode offline</b><span>Memakai data terakhir (' + fdate(String(S.cacheAt).slice(0, 10)) + ' ' + String(S.cacheAt).slice(11, 16) + '). Transaksi tetap bisa dicatat dan terkirim otomatis saat internet kembali.</span><button class="btn s" id="cekOn">Coba sambung</button></div>' : V.adaBaru && !V.cart.length ? '<div class="warnbar"><b>Aplikasi versi baru sudah ada</b><span>Tekan sekali untuk memperbarui. Datamu tidak berubah.</span><button class="btn s" id="apBr">Perbarui</button></div>' : '') + fn();
+  $('main').innerHTML = (S.offlineCache ? '<div class="warnbar"><b>' + (S.sebab ? 'Spreadsheet tidak bisa dibuka' : 'Mode offline') + '</b><span>' + (S.sebab ? esc(S.sebab) + ' Sementara itu transaksi tetap bisa dicatat, dan terkirim setelah aksesnya dibuka lagi.' : 'Memakai data terakhir (' + fdate(String(S.cacheAt).slice(0, 10)) + ' ' + String(S.cacheAt).slice(11, 16) + '). Transaksi tetap bisa dicatat dan terkirim otomatis saat internet kembali.') + '</span><button class="btn s" id="cekOn">Coba sambung</button></div>' : V.adaBaru && !V.cart.length ? '<div class="warnbar"><b>Aplikasi versi baru sudah ada</b><span>Tekan sekali untuk memperbarui. Datamu tidak berubah.</span><button class="btn s" id="apBr">Perbarui</button></div>' : '') + fn();
   if ($('apBr')) $('apBr').onclick = perbaruiAplikasi;
-  if ($('cekOn')) $('cekOn').onclick = function () { var b = this; busy(b, refresh()).then(function () { showApp(); sinkron(); toast('Tersambung lagi'); }).catch(function () { toast('Masih offline.'); }); };
+  if ($('cekOn')) $('cekOn').onclick = function () { var b = this; busy(b, refresh()).then(function () { showApp(); sinkron(); toast('Tersambung lagi'); }).catch(function (e) { toast(galatAkses(e.message) ? 'Spreadsheet masih belum bisa dibuka.' : 'Masih offline.'); }); };
   if (AFTER[V.view]) AFTER[V.view]();
   pasangUsaha();
 }
@@ -1527,8 +1549,8 @@ var VIEWS = {}, AFTER = {};
 
 /* ================= BERANDA ================= */
 function kartuBaru() { // ditutup sekali per perangkat; usaha yang baru mendaftar tidak perlu melihatnya
-  if (MODE !== 'live' || !S.me.owner || S.offlineCache || store('ka_baru') === APP_VERSI) return '';
-  if (!num(S.trxTotal)) { store('ka_baru', APP_VERSI); return ''; }
+  if (MODE !== 'live' || !S.me.owner || S.offlineCache || store('ka_baru') === VERSI_KABAR) return '';
+  if (!num(S.trxTotal)) { store('ka_baru', VERSI_KABAR); return ''; }
   return '<div class="card" style="margin-bottom:14px"><h3>Yang baru di aplikasi ini<button class="btn s" id="brOk">Mengerti</button></h3><div style="line-height:1.6">' + [
     ['Resep desimal', 'jumlah bahan seperti 0,5 kg sekarang tersimpan benar. Dulu bisa tersimpan 5. Kalau resepmu memakai koma, buka Menu & HPP dan periksa sekali.'],
     ['Struk Bluetooth', 'tekan <b>Sambungkan</b> sekali di halaman Kasir setiap aplikasi dibuka.'],
@@ -1582,7 +1604,7 @@ AFTER.beranda = function () {
   }
   [].forEach.call(document.querySelectorAll('[data-v2]'), function (x) { x.onclick = function () { V.view = x.dataset.v2; render(); }; });
   if ($('tShift')) $('tShift').onclick = function () { tutupShift(); };
-  if ($('brOk')) $('brOk').onclick = function () { store('ka_baru', APP_VERSI); render(); };
+  if ($('brOk')) $('brOk').onclick = function () { store('ka_baru', VERSI_KABAR); render(); };
 };
 /* Shift yang melewati tengah malam. Penjualan setelah jam 12 malam masih ikut shift tanggal sebelumnya selama jaraknya dengan penjualan sebelumnya
    kurang dari 5 jam. Jadi warung yang tutup jam 1 malam terhitung satu shift, sedangkan warung yang buka jam 5 pagi tetap mulai shift baru. */
@@ -1807,7 +1829,7 @@ function payDialog() {
     if (!V.pendingId || V.pendingSig !== sig) { V.pendingId = uid('t'); V.pendingSig = sig; } // pesanan sama diulang = id sama, jadi tidak dobel
     var trx = { id: V.pendingId, waktu: d, no: notaLokal(V.pendingId, d), items: JSON.stringify(c.items), qty: c.qty, subtotal: c.sub, diskon: c.disk, pajak: c.tax, service: c.svc, total: c.total, hpp: c.hpp, pakai: JSON.stringify(c.pakai), metode: utang ? (V.dp ? V.dpM : 'Utang') : V.metode, jenis: V.jenis, kode: c.k ? String(c.k.kode).toUpperCase() : '', pelanggan: $('plg').value, pelanggan_id: c.plg ? c.plg.id : '', bayar: bayar, kembali: utang ? 0 : bayar - c.total, kasir: S.me.email, batal: 'FALSE', promo: c.pro + c.gratis || '', poin: c.poDapat || '', poin_pakai: c.poPakai || '', poin_rp: c.poRp || '', utang: jadiU || '' };
     if (V.izinPin) trx.izin_pin = V.izinPin;
-    var lanjut = function (sv, offline) {
+    var lanjut = function (sv, offline, sebab) {
       delete trx.izin_pin; trx.no = sv.no; trx.waktu = sv.waktu; trx.hpp = sv.hpp; trx.izin = sv.izin || ''; trx.kasir = S.me.email; trx.batal = 'FALSE'; if (offline) trx._antre = 1;
       V.pendingId = ''; V.izinPin = ''; if (sv.ubah && sv.ubah !== S.ubah) SEGAR.t = 0; // ada yang diubah dari perangkat lain
       if (!sv.dup) { (S.Transaksi = S.Transaksi || []).push(trx); plgTambah(trx); }
@@ -1816,7 +1838,7 @@ function payDialog() {
       var back = { cart: copyOf(V.cart), diskon: V.diskon, kode: V.kode, jenis: V.jenis, metode: V.metode, plg: V.plg, poin: V.poin, dp: V.dp, dpM: V.dpM }, stB = trx.pelanggan_id ? plgStat(trx.pelanggan_id) : null, nmB = trx.pelanggan_id ? esc(plgNama(trx.pelanggan_id)) : '';
       kosongkanPesanan();
       closeModal(); render();
-      modal(offline ? 'Tersimpan di HP (offline)' : 'Transaksi tersimpan', '<p style="font-size:18px;margin:0 0 6px"><b>' + esc(trx.no) + '</b></p>' + (offline ? '<div class="warnbar" style="margin:0 0 12px"><b>Sinyal putus.</b><span>Transaksi aman di HP ini dan terkirim otomatis saat internet kembali. Struk sudah bisa dicetak.</span></div>' : '') + '<p class="muted" style="margin:0 0 14px;line-height:1.6">' + rp(trx.total) + (tunai ? ' \u00b7 kembalian <b>' + rp(trx.kembali) + '</b>' : '') + (num(trx.utang) ? '<br><b class="utg">Utang ' + rp(trx.utang) + '</b> atas nama ' + nmB + ', total utangnya sekarang ' + rp(stB.utang) : '') + (num(trx.poin) || num(trx.poin_pakai) ? '<br>Poin ' + nmB + ' sekarang <b>' + fmtNum(stB.poin) + '</b>' + (num(trx.poin) ? ' (+' + fmtNum(trx.poin) + ')' : '') : '') + '</p><div class="acts"><button class="btn" id="prB">Cetak struk</button><button class="btn g" id="nwB">Transaksi baru</button></div>' + (dapurAktif() && prCfg().mode === 'bt' ? '<button class="lnk" id="prK">Cetak ulang pesanan dapur</button>' : '') + (nowLow.length ? '<div class="warnbar" style="margin:14px 0 0"><b>\u26a0 Bahan menipis</b><span>' + nowLow.join(', ') + '</span></div>' : '') + '<button class="lnk" id="unB" style="margin-top:14px">Salah input? Batalkan & ubah pesanan</button>');
+      modal(offline ? 'Tersimpan di HP (offline)' : 'Transaksi tersimpan', '<p style="font-size:18px;margin:0 0 6px"><b>' + esc(trx.no) + '</b></p>' + (offline ? '<div class="warnbar" style="margin:0 0 12px' + (sebab ? ';display:block;line-height:1.55' : '') + '">' + (sebab ? '<b>Belum terkirim.</b> <span>' + esc(sebab) + ' Transaksi aman di HP ini dan terkirim setelah aksesnya dibuka.</span>' : '<b>Sinyal putus.</b><span>Transaksi aman di HP ini dan terkirim otomatis saat internet kembali. Struk sudah bisa dicetak.</span>') + '</div>' : '') + '<p class="muted" style="margin:0 0 14px;line-height:1.6">' + rp(trx.total) + (tunai ? ' \u00b7 kembalian <b>' + rp(trx.kembali) + '</b>' : '') + (num(trx.utang) ? '<br><b class="utg">Utang ' + rp(trx.utang) + '</b> atas nama ' + nmB + ', total utangnya sekarang ' + rp(stB.utang) : '') + (num(trx.poin) || num(trx.poin_pakai) ? '<br>Poin ' + nmB + ' sekarang <b>' + fmtNum(stB.poin) + '</b>' + (num(trx.poin) ? ' (+' + fmtNum(trx.poin) + ')' : '') : '') + '</p><div class="acts"><button class="btn" id="prB">Cetak struk</button><button class="btn g" id="nwB">Transaksi baru</button></div>' + (dapurAktif() && prCfg().mode === 'bt' ? '<button class="lnk" id="prK">Cetak ulang pesanan dapur</button>' : '') + (nowLow.length ? '<div class="warnbar" style="margin:14px 0 0"><b>\u26a0 Bahan menipis</b><span>' + nowLow.join(', ') + '</span></div>' : '') + '<button class="lnk" id="unB" style="margin-top:14px">Salah input? Batalkan & ubah pesanan</button>');
       $('prB').onclick = function () { cetakSemua(trx); }; if ($('prK')) $('prK').onclick = function () { cetakSemua(trx, { hanyaDapur: 1 }); }; $('nwB').onclick = closeModal;
       $('unB').onclick = function () {
         var balik = trx._antre && antre().some(function (x) { return x.p.id === trx.id; }) ? Promise.resolve(batalAntre(trx.id)) : call('voidRow', { table: 'Transaksi', id: trx.id, alasan: 'Salah input, diubah kasir' }).then(function () { return refresh(); });
@@ -1828,7 +1850,7 @@ function payDialog() {
       if (isT(S.settings.auto_cetak)) cetakSemua(trx);
     };
     if (!adaInternet()) return lanjut(simpanOffline(trx), true);
-    busy(this, call('checkout', trx)).then(function (sv) { lanjut(sv, false); }).catch(function (e) { if (/^SINYAL/.test(e.message) && MODE === 'live') return lanjut(simpanOffline(trx), true); gagalBayar(e); });
+    busy(this, call('checkout', trx)).then(function (sv) { lanjut(sv, false); }).catch(function (e) { if (MODE === 'live' && (/^SINYAL/.test(e.message) || galatAkses(e.message))) return lanjut(simpanOffline(trx), true, galatAkses(e.message) ? e.message : ''); gagalBayar(e); });
   };
 }
 /* ---------- PRINTER BLUETOOTH & STRUK DAPUR (opsional, diatur di Pengaturan) ----------
